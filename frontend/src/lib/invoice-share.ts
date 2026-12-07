@@ -205,7 +205,9 @@ export async function shareInvoiceToWhatsApp(
   const shareTitle = `Invoice ${invoice.invoiceNumber} - ${invoice.shopName}`;
 
   const isNative = deps.isNativeAndroid();
-  const supportsWebFileShare = !isNative && typeof File !== "undefined" && deps.canShareFiles();
+  // With a customer number, go straight to that chat (wa.me) instead of the share sheet, which makes
+  // the user pick the contact again. The share sheet is only used when no number was entered.
+  const supportsWebFileShare = !isNative && !validCustomerPhone && typeof File !== "undefined" && deps.canShareFiles();
 
   const imagesPromise = deps.generateImages(invoice);
   const browserFallback = !isNative && !supportsWebFileShare;

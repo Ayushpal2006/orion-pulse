@@ -367,7 +367,7 @@ export function InvoiceActionsMenu({
               className="h-10 rounded-xl justify-start font-medium text-xs text-green-600 border-green-500/30 hover:bg-green-500/10"
             >
               <Share2 className="mr-2 size-3.5 text-green-500" />{" "}
-              {sharingWhatsApp ? "Preparing..." : "Share Invoice"}
+              {sharingWhatsApp ? "Opening WhatsApp..." : "Send on WhatsApp"}
             </Button>
             <Button
               variant="outline"

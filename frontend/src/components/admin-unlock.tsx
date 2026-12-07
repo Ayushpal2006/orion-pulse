@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Loader2, ShieldCheck } from "lucide-react";
+import { Check, Loader2, ShieldCheck, UserRound } from "lucide-react";
+import { DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -92,7 +93,7 @@ export function AdminUnlockDialog({ open, onOpenChange }: { open: boolean; onOpe
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><ShieldCheck className="size-5 text-primary" /> Switch to admin</DialogTitle>
             <DialogDescription>
-              Owner or admin: enter your {usePassword ? "account password" : "4-digit admin PIN"} to open the full dashboard on this device.
+              Owner, admin or manager: enter your {usePassword ? "account password" : "4-digit admin PIN"} to open the full dashboard on this device.
             </DialogDescription>
           </DialogHeader>
           <div className="my-4">
@@ -126,5 +127,81 @@ export function AdminUnlockDialog({ open, onOpenChange }: { open: boolean; onOpe
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Owner/admin/manager hands this device to a cashier. Their own session is not kept: going back needs the PIN. */
+export async function switchToCashier(userId: number, name: string) {
+  const res = await apiFetch(`${API_BASE_URL}/auth/switch-to-cashier`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ userId }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json?.data?.token) throw new Error(apiErrorMessage(json, "Could not switch to cashier"));
+  localStorage.removeItem(CASHIER_SESSION);
+  localStorage.removeItem(ELEVATED_UNTIL);
+  localStorage.setItem("token", json.data.token);
+  localStorage.removeItem("apka_cached_session");
+  sessionStorage.setItem("orion_role_notice", `Cashier mode on (${name}). Use your PIN to switch back.`);
+  window.location.href = "/";
+}
+
+/** "Switch role" block for the account menu: shows the current role and the roles this device can move to. */
+export function RoleSwitchItems({ role, elevated, onUnlock }: { role: string; elevated: boolean; onUnlock: () => void }) {
+  const isCashier = role.toLowerCase() === "cashier";
+  const [cashiers, setCashiers] = useState<{ id: number; name: string }[]>([]);
+  useEffect(() => {
+    if (isCashier || elevated) return;
+    apiFetch(`${API_BASE_URL}/auth/switch-targets`)
+      .then((r) => r.json())
+      .then((j) => setCashiers(j?.data?.cashiers || []))
+      .catch(() => setCashiers([]));
+  }, [isCashier, elevated]);
+
+  const current = (label: string) => (
+    <DropdownMenuItem disabled>
+      <Check className="mr-2 size-4" /> {label} (now)
+    </DropdownMenuItem>
+  );
+
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel className="text-xs text-muted-foreground">Switch role</DropdownMenuLabel>
+      {isCashier ? (
+        <>
+          {current("Cashier")}
+          <DropdownMenuItem onClick={onUnlock}>
+            <ShieldCheck className="mr-2 size-4" /> Manager (PIN)
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onUnlock}>
+            <ShieldCheck className="mr-2 size-4" /> Admin / Owner (PIN)
+          </DropdownMenuItem>
+        </>
+      ) : (
+        <>
+          {current(role)}
+          {elevated ? (
+            <DropdownMenuItem onClick={() => returnToCashier("Back in cashier mode.")}>
+              <UserRound className="mr-2 size-4" /> Cashier (back)
+            </DropdownMenuItem>
+          ) : cashiers.length === 0 ? (
+            <DropdownMenuItem disabled>
+              <UserRound className="mr-2 size-4" /> No cashier in this store
+            </DropdownMenuItem>
+          ) : (
+            cashiers.map((c) => (
+              <DropdownMenuItem
+                key={c.id}
+                onClick={() => switchToCashier(c.id, c.name).catch((e) => toast.error(e.message))}
+              >
+                <UserRound className="mr-2 size-4" /> Cashier: {c.name}
+              </DropdownMenuItem>
+            ))
+          )}
+        </>
+      )}
+    </>
   );
 }

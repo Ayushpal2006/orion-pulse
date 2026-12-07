@@ -7,7 +7,7 @@ import { eq, and, sql } from "drizzle-orm";
 import { env } from "../config/env";
 import { getTenantContext } from "../db/context";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
-import { AdminPinService, assertNotLocked } from "../services/admin-pin.service";
+import { ADMIN_ROLES, AdminPinService, assertNotLocked } from "../services/admin-pin.service";
 
 /** Login audit trail (never stores the password). audit_logs.store_id is required, so events
  *  without a known store are only written to the Worker log. */
@@ -26,6 +26,58 @@ async function recordAuthEvent(action: string, details: string, orgId: number | 
 const pinService = new AdminPinService();
 
 export class AuthController {
+  /** Cashiers of the current store that an owner/admin/manager can switch this device to. */
+  switchTargets = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser: any = (req as AuthenticatedRequest).user;
+      const { organizationId, currentStoreId } = getTenantContext();
+      if (!ADMIN_ROLES.includes(String(authUser?.role || "").toLowerCase())) {
+        res.json({ success: true, data: { cashiers: [] } });
+        return;
+      }
+      const rows = await db
+        .select({ id: users.id, name: users.name, role: users.role, status: users.status, is_active: users.is_active })
+        .from(users)
+        .where(and(eq(users.organization_id, organizationId), eq(users.store_id, currentStoreId)))
+        .limit(200);
+      const cashiers = rows
+        .filter((u) => u.role.toLowerCase() === "cashier" && u.status !== "disabled" && u.is_active !== 0)
+        .map((u) => ({ id: u.id, name: u.name }));
+      res.json({ success: true, data: { cashiers } });
+    } catch (e) { next(e); }
+  };
+
+  /** Owner/admin/manager hands this device to a cashier. Their own session is dropped: coming back needs the PIN. */
+  switchToCashier = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser: any = (req as AuthenticatedRequest).user;
+      const { organizationId, currentStoreId } = getTenantContext();
+      if (!ADMIN_ROLES.includes(String(authUser?.role || "").toLowerCase())) {
+        res.status(403).json({ success: false, error: "Only owners, admins and managers can switch to a cashier" });
+        return;
+      }
+      const targetId = Number(req.body?.userId);
+      const [target] = Number.isInteger(targetId)
+        ? await db
+            .select({ id: users.id, name: users.name, email: users.email, role: users.role, status: users.status, is_active: users.is_active })
+            .from(users)
+            .where(and(eq(users.id, targetId), eq(users.organization_id, organizationId), eq(users.store_id, currentStoreId)))
+            .limit(1)
+        : [];
+      if (!target || target.role.toLowerCase() !== "cashier" || target.status === "disabled" || target.is_active === 0) {
+        res.status(404).json({ success: false, error: "Cashier not found in this store" });
+        return;
+      }
+      const token = jwt.sign(
+        { id: target.id, email: target.email, role: target.role, organization_id: organizationId, store_id: currentStoreId, name: target.name },
+        env.JWT_SECRET,
+        { expiresIn: env.JWT_EXPIRES_IN as any }
+      );
+      await recordAuthEvent("ROLE_SWITCH_TO_CASHIER", `user ${authUser.id} handed device to cashier ${target.id}`, organizationId, currentStoreId, authUser.id);
+      res.json({ success: true, data: { token, user: { id: target.id, name: target.name, email: target.email, role: target.role, organization_id: organizationId, store_id: currentStoreId } } });
+    } catch (e) { next(e); }
+  };
+
   pinStatus = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       res.json({ success: true, data: await pinService.status((req as AuthenticatedRequest).user!.id) });

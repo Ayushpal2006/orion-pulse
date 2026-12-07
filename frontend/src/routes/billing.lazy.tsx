@@ -2032,7 +2032,7 @@ export function SlipDialog({
                 disabled={sharingWhatsApp || isLoading}
                 className="rounded-xl text-xs h-9 text-green-600 border-green-500/30 hover:bg-green-500/10"
               >
-                {sharingWhatsApp ? "Preparing..." : "💬 Share Invoice"}
+                {sharingWhatsApp ? "Opening WhatsApp..." : "💬 Send on WhatsApp"}
               </Button>
               {(result?.kot ||
                 receipt.items?.some((it: any) => it.is_kitchen_item || it.isKitchenItem)) && (

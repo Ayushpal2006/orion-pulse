@@ -45,7 +45,7 @@ async function main() {
     const cashier = await mkUser(orgA, storeA1, "Cashier", "cash-pw");
     const owner = await mkUser(orgA, storeA2, "owner", "owner-pw");
     await mkUser(orgA, storeA2, "Manager", "other-store-manager-pw");
-    await mkUser(orgB, storeB, "owner", "org-b-pw");
+    const orgBOwnerEmail = await mkUser(orgB, storeB, "owner", "org-b-pw");
 
     const login = await (await call("POST", "/api/auth/login", undefined, { email: cashier, password: "cash-pw" })).json() as any;
     const cashierToken = login.data.token;
@@ -112,6 +112,32 @@ async function main() {
     assert.equal((await call("POST", `/api/super-admin/users/${ownerId}/reset-password`, sa, { newPassword: "new-owner-pw" })).status, 200);
     assert.equal((await call("POST", "/api/auth/login", undefined, { email: owner, password: "new-owner-pw" })).status, 200);
     console.log("PASS super admin clears a PIN and resets a password");
+
+    // ---- Owner hands the device to a cashier; manager PIN ----
+    const asStore = (store: number) => ({ "X-Store-Id": String(store) });
+    const callOn = (store: number, method: string, p: string, token: string, body?: any) =>
+      fetch(base + p, { method, headers: { "Content-Type": "application/json", ...ip(), Authorization: `Bearer ${token}`, ...asStore(store) }, body: body ? JSON.stringify(body) : undefined });
+    const owner2 = ((await (await call("POST", "/api/auth/login", undefined, { email: owner, password: "new-owner-pw" })).json()) as any).data.token;
+    const targets = ((await (await callOn(storeA1, "GET", "/api/auth/switch-targets", owner2)).json()) as any).data.cashiers;
+    assert.equal(targets.length, 1, "one cashier listed for store A1");
+    const sw = await callOn(storeA1, "POST", "/api/auth/switch-to-cashier", owner2, { userId: targets[0].id });
+    assert.equal(sw.status, 200);
+    const swClaims: any = jwt.decode(((await sw.json()) as any).data.token);
+    assert.equal(swClaims.role, "Cashier");
+    assert.equal(swClaims.store_id, storeA1);
+    assert.equal((await call("POST", "/api/auth/switch-to-cashier", cashierToken, { userId: targets[0].id })).status, 403, "cashier cannot switch users");
+    const orgBOwner = ((await (await call("POST", "/api/auth/login", undefined, { email: orgBOwnerEmail, password: "org-b-pw" })).json()) as any).data.token;
+    assert.equal((await call("POST", "/api/auth/switch-to-cashier", orgBOwner, { userId: targets[0].id })).status, 404, "other org cannot take our cashier");
+    console.log("PASS owner switches device to a cashier; cashiers and other orgs refused");
+
+    const mgrEmail = await mkUser(orgA, storeA1, "Manager", "mgr-pw");
+    const mgrToken = ((await (await call("POST", "/api/auth/login", undefined, { email: mgrEmail, password: "mgr-pw" })).json()) as any).data.token;
+    assert.equal((await me(mgrToken)).has_admin_pin, false, "manager is asked to set a PIN");
+    assert.equal((await call("POST", "/api/auth/pin", mgrToken, { pin: "3719", questions: qs })).status, 200);
+    const mgrUnlock = await call("POST", "/api/auth/elevate", cashierToken, { pin: "3719" });
+    assert.equal(mgrUnlock.status, 200, "manager PIN unlocks on own store");
+    assert.equal((jwt.decode(((await mgrUnlock.json()) as any).data.token) as any).role, "Manager");
+    console.log("PASS manager sets a PIN and unlocks manager mode on the cashier's device");
     server.close();
   } finally {
     if (ids.users.length) await pool.query("delete from audit_logs where user_id = any($1) or store_id = any($2)", [ids.users, ids.stores]);

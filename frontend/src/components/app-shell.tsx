@@ -28,7 +28,6 @@ import {
   Building2,
   RefreshCw,
   FileText,
-  ShieldCheck,
 } from "lucide-react";
 import { usePWA } from "@/hooks/usePWA";
 import { Button } from "@/components/ui/button";
@@ -52,7 +51,7 @@ import { useApp, type Role } from "@/lib/store";
 import { CommandPalette } from "./command-palette";
 import { ThemeToggle, useThemeInit } from "./theme-toggle";
 import { LowStockBell } from "./reorder-panel";
-import { AdminUnlockDialog, isElevated, returnToCashier, useElevationExpiry } from "./admin-unlock";
+import { AdminUnlockDialog, RoleSwitchItems, isElevated, useElevationExpiry } from "./admin-unlock";
 import { PinSetupPrompt } from "./admin-pin";
 import { cn } from "@/lib/utils";
 import {
@@ -816,22 +815,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <span className="text-[10px] text-muted-foreground">Signed in as {role}</span>
                 </div>
               </DropdownMenuLabel>
-              {role === "Cashier" && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => setUnlockOpen(true)}>
-                    <ShieldCheck className="mr-2 size-4" /> Switch to admin
-                  </DropdownMenuItem>
-                </>
-              )}
-              {elevated && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => returnToCashier("Back in cashier mode.")}>
-                    <ShieldCheck className="mr-2 size-4" /> Back to cashier
-                  </DropdownMenuItem>
-                </>
-              )}
+              <RoleSwitchItems role={role} elevated={elevated} onUnlock={() => setUnlockOpen(true)} />
               <DropdownMenuSeparator />
               {role !== "Cashier" && (
                 <DropdownMenuItem asChild>
