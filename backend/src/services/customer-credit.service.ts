@@ -41,9 +41,9 @@ export class CustomerCreditService {
 
     const [bills, payments] = await Promise.all([
       db
-        .select({ id: sales.id, invoice: sales.invoice_number, date: sales.created_at, total: sales.grand_total, paid: sales.paid_amount, due: sales.balance })
+        .select({ id: sales.id, invoice: sales.invoice_number, date: sales.created_at, total: sales.grand_total, paid: sales.paid_amount, due: sales.credit_added })
         .from(sales)
-        .where(and(eq(sales.customer_id, customerId), eq(sales.organization_id, orgId), eq(sales.store_id, storeId), gt(sales.balance, 0), ne(sales.status, "VOID"), ne(sales.status, "DELETED")))
+        .where(and(eq(sales.customer_id, customerId), eq(sales.organization_id, orgId), eq(sales.store_id, storeId), gt(sales.credit_added, 0), ne(sales.status, "VOID"), ne(sales.status, "DELETED")))
         .orderBy(desc(sales.created_at))
         .limit(200),
       db

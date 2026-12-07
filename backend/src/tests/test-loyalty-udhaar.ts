@@ -80,6 +80,17 @@ async function main() {
       c = await customer();
       assert.deepStrictEqual([c.credit_balance, c.loyalty_points], [-15000, 4]);
       console.log("PASS void reverses udhaar (now ₹150 advance) and points");
+
+      // A bill from before the upgrade has a balance but credit_added = 0: voiding it leaves udhaar alone.
+      const s3: any = await checkout.executeCheckout({ customerPhone: PHONE, customerName: "Udhaar Test", paymentMethod: "Cash", cashierName: "T", items: item, paidAmount: 700 } as any);
+      await getPool().query("update sales set credit_added = 0 where id = $1", [s3.saleId]);
+      await getPool().query("update customers set credit_balance = credit_balance - 30000 where id = $1", [c.id]);
+      const dueBefore = (await customer()).credit_balance;
+      const ledger2: any = await new CustomerCreditService().getLedger(c.id);
+      assert.ok(!ledger2.entries.some((e: any) => e.invoice === s3.invoice), "old bill not in udhaar ledger");
+      await new SalesService().voidInvoice(s3.saleId, "test", "T", 1);
+      assert.strictEqual((await customer()).credit_balance, dueBefore, "voiding an old bill does not touch udhaar");
+      console.log("PASS old bills (no credit_added) never change udhaar");
     });
     console.log("ALL PASSED");
   } finally {

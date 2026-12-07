@@ -148,6 +148,7 @@ export const sales = pgTable(
     loyalty_points_earned: integer("loyalty_points_earned").default(0).notNull(),
     loyalty_points_redeemed: integer("loyalty_points_redeemed").default(0).notNull(),
     loyalty_discount: integer("loyalty_discount").default(0).notNull(),
+    credit_added: integer("credit_added").default(0).notNull(), // paise put on the customer's udhaar by this bill
     public_token: text("public_token"),
     pdf_url: text("pdf_url"),
     shared_at: timestamp("shared_at"),

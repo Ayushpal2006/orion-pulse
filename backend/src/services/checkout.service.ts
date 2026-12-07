@@ -500,6 +500,7 @@ export class CheckoutService {
           loyalty_points_earned: pointsEarned,
           loyalty_points_redeemed: pointsRedeemed,
           loyalty_discount: loyaltyDiscount,
+          credit_added: creditAdded,
           public_token: publicToken,
           pdf_url: "",
         })
