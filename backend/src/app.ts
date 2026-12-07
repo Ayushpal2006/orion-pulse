@@ -7,6 +7,7 @@ import compression from "compression";
 
 import productRoutes from "./routes/product.routes";
 import customerRoutes from "./routes/customer.routes";
+import customerCreditRoutes from "./routes/customer-credit.routes";
 import checkoutRoutes from "./routes/checkout.routes";
 import salesRoutes from "./routes/sales.routes";
 import dashboardRoutes from "./routes/dashboard.routes";
@@ -109,6 +110,8 @@ app.use("/products", authenticate(), productRoutes);
 app.use("/api/products", authenticate(), productRoutes);
 app.use("/customers", authenticate(), customerRoutes);
 app.use("/api/customers", authenticate(), customerRoutes);
+app.use("/api/customer-credit", authenticate(), customerCreditRoutes);
+app.use("/customer-credit", authenticate(), customerCreditRoutes);
 app.use("/checkout", authenticate(), checkoutRoutes);
 app.use("/api/checkout", authenticate(), checkoutRoutes);
 app.use("/sales", authenticate(), salesRoutes);

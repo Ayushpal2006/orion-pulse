@@ -29,6 +29,7 @@ export const CheckoutRequestSchema = z.object({
   paidAmount: z.number().optional(),
   amountPaid: z.number().optional(),
   balance: z.number().optional(),
+  redeemPoints: z.number().int().nonnegative().optional(),
   paymentDetails: z.any().optional(),
   tableNo: z.string().optional().nullable(),
   orderType: z.enum(["DINE_IN", "TAKEAWAY", "DELIVERY"]).optional().default("DINE_IN"),

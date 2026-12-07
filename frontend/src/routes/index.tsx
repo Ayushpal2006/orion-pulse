@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { CashierDashboard } from "@/components/cashier-dashboard";
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useMemo, useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -153,18 +154,16 @@ function useGreeting() {
 
 export function Dashboard() {
   const role = useApp((s) => s.role);
+  return role === "Cashier" ? <CashierDashboard /> : <OwnerDashboard />;
+}
+
+function OwnerDashboard() {
+  const role = useApp((s) => s.role);
   const products = useApp((s) => s.products);
   const setProducts = useApp((s) => s.setProducts);
   const [range, setRange] = useState<Range>("Week");
   const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
   const { greeting, time } = useGreeting();
-
-  // Cashier Role Guard: Cashier must NOT open Dashboard; redirect directly to /billing
-  useEffect(() => {
-    if (role === "Cashier") {
-      window.location.href = "/billing";
-    }
-  }, [role]);
 
   // 1. Fetch dashboard summary statistics
   const {
@@ -200,14 +199,6 @@ export function Dashboard() {
     const matched = products.find((p) => p.name === name);
     return matched?.sku || "";
   };
-
-  if (role === "Cashier") {
-    return (
-      <div className="flex h-[80vh] items-center justify-center">
-        <Loader2 className="size-8 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
 
   if (isLoadingDashboard) {
     return (

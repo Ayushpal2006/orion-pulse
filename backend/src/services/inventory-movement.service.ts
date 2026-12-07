@@ -1,6 +1,6 @@
 import { db } from "../db";
 import { products, inventory_movements, inventory_logs } from "../db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, inArray, asc, sql } from "drizzle-orm";
 import { ValidationError } from "../utils/errors";
 import { getTenantContext } from "../db/context";
 
@@ -225,6 +225,104 @@ export class InventoryMovementService {
       },
       tx
     );
+  }
+
+  /**
+   * Checkout path: deducts stock for a whole cart in 4 queries (lock, update, movements, logs)
+   * instead of 4 per line. Must run inside the caller's transaction.
+   * Returns one entry per cart line, in cart order, with that line's previous/new stock.
+   */
+  async recordSalesBatch(
+    lines: { productId: number; quantity: number }[],
+    storeId: number,
+    organizationId: number,
+    referenceId: string,
+    createdBy: string,
+    reason: string,
+    tx: any
+  ): Promise<{
+    lines: { product: any; previousStock: number; newStock: number; quantity: number }[];
+    updatedProducts: any[];
+  }> {
+    if (lines.length === 0) return { lines: [], updatedProducts: [] };
+    for (const l of lines) {
+      if (!Number.isInteger(l.quantity) || l.quantity <= 0) {
+        throw new ValidationError(`Invalid quantity ${l.quantity} for product ${l.productId}`);
+      }
+    }
+
+    const totals = new Map<number, number>();
+    for (const l of lines) totals.set(l.productId, (totals.get(l.productId) ?? 0) + l.quantity);
+    const ids = [...totals.keys()].sort((a, b) => a - b);
+
+    // Lock in id order so two checkouts sharing products cannot deadlock.
+    const locked = await tx
+      .select()
+      .from(products)
+      .where(and(inArray(products.id, ids), eq(products.store_id, storeId), eq(products.organization_id, organizationId)))
+      .orderBy(asc(products.id))
+      .for("update");
+    const byId = new Map<number, any>(locked.map((p: any) => [p.id, p]));
+
+    for (const id of ids) {
+      const p = byId.get(id);
+      if (!p) throw new ValidationError(`Product with ID ${id} not found in store ${storeId}`);
+      const qty = totals.get(id)!;
+      if (p.stock - qty < 0) {
+        throw new ValidationError(
+          `Cannot adjust stock below zero for "${p.name}". Current stock: ${p.stock}, requested quantity change: ${qty}`
+        );
+      }
+    }
+
+    const stockCase = sql.join(
+      ids.map((id) => sql`when ${id} then ${byId.get(id).stock - totals.get(id)!}`),
+      sql` `
+    );
+    const updatedProducts = await tx
+      .update(products)
+      .set({ stock: sql`(case ${products.id} ${stockCase} else ${products.stock} end)`, updated_at: new Date() })
+      .where(and(inArray(products.id, ids), eq(products.store_id, storeId), eq(products.organization_id, organizationId)))
+      .returning();
+    const updatedById = new Map<number, any>(updatedProducts.map((p: any) => [p.id, p]));
+
+    // Previous/new stock stays sequential per line, as when lines were recorded one by one.
+    const running = new Map<number, number>(ids.map((id) => [id, byId.get(id).stock]));
+    const out = lines.map((l) => {
+      const previousStock = running.get(l.productId)!;
+      const newStock = previousStock - l.quantity;
+      running.set(l.productId, newStock);
+      return { product: updatedById.get(l.productId), previousStock, newStock, quantity: l.quantity };
+    });
+
+    await tx.insert(inventory_movements).values(
+      out.map((o) => ({
+        organization_id: organizationId,
+        store_id: storeId,
+        movement_type: "SALE",
+        product_id: o.product.id,
+        quantity: o.quantity,
+        previous_stock: o.previousStock,
+        new_stock: o.newStock,
+        reference_type: "INVOICE",
+        reference_id: referenceId,
+        reason,
+        created_by: createdBy,
+      }))
+    );
+    await tx.insert(inventory_logs).values(
+      out.map((o) => ({
+        product_id: o.product.id,
+        store_id: storeId,
+        type: "SALE",
+        quantity: o.quantity,
+        before_stock: o.previousStock,
+        after_stock: o.newStock,
+        reference: referenceId,
+      }))
+    );
+
+    return { lines: out, updatedProducts };
   }
 
   async recordSale(

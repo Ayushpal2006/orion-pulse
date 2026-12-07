@@ -31,6 +31,9 @@ export const users = pgTable("users", {
   store_id: integer("store_id").references(() => stores.id).notNull(),
   is_active: integer("is_active").default(1).notNull(),
   status: text("status").default("active").notNull(),
+  admin_pin_hash: text("admin_pin_hash"), // bcrypt of the 4-digit admin PIN
+  security_questions: text("security_questions"), // JSON [{ q, a }] where a is bcrypt of the normalized answer
+  pin_updated_at: timestamp("pin_updated_at"),
   created_at: timestamp("created_at").defaultNow().notNull(),
   updated_at: timestamp("updated_at").defaultNow().notNull(),
 });
@@ -87,6 +90,8 @@ export const customers = pgTable(
     notes: text("notes"),
     total_orders: integer("total_orders").default(0).notNull(),
     lifetime_value: integer("lifetime_value").default(0).notNull(),
+    loyalty_points: integer("loyalty_points").default(0).notNull(),
+    credit_balance: integer("credit_balance").default(0).notNull(), // paise the customer owes (udhaar)
     last_visit: timestamp("last_visit"),
     type: text("type").default("REGULAR").notNull(),
     is_system: integer("is_system").default(0).notNull(),
@@ -103,6 +108,25 @@ export const customers = pgTable(
   })
 );
 
+
+export const customer_payments = pgTable(
+  "customer_payments",
+  {
+    id: serial("id").primaryKey(),
+    organization_id: integer("organization_id").references(() => organizations.id).notNull(),
+    store_id: integer("store_id").references(() => stores.id).notNull(),
+    customer_id: integer("customer_id").references(() => customers.id).notNull(),
+    amount: integer("amount").notNull(), // paise
+    payment_method: text("payment_method").default("Cash").notNull(),
+    notes: text("notes"),
+    balance_after: integer("balance_after").notNull(),
+    created_by: text("created_by"),
+    created_at: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    customerIdx: index("idx_customer_payments_customer").on(table.customer_id, table.created_at),
+  })
+);
 
 export const sales = pgTable(
   "sales",
@@ -121,6 +145,9 @@ export const sales = pgTable(
     grand_total: integer("grand_total").notNull(),
     paid_amount: integer("paid_amount").default(0).notNull(),
     balance: integer("balance").default(0).notNull(),
+    loyalty_points_earned: integer("loyalty_points_earned").default(0).notNull(),
+    loyalty_points_redeemed: integer("loyalty_points_redeemed").default(0).notNull(),
+    loyalty_discount: integer("loyalty_discount").default(0).notNull(),
     public_token: text("public_token"),
     pdf_url: text("pdf_url"),
     shared_at: timestamp("shared_at"),
@@ -132,7 +159,7 @@ export const sales = pgTable(
   },
   (table) => ({
     orgIdx: index("idx_sales_organization_id").on(table.organization_id),
-    invoiceIdx: index("idx_sales_invoice_number").on(table.store_id, table.invoice_number),
+    invoiceUnique: uniqueIndex("idx_sales_store_invoice_unique").on(table.store_id, table.invoice_number),
     publicTokenIdx: uniqueIndex("idx_sales_public_token").on(table.public_token),
     createdIdx: index("idx_sales_created_at").on(table.created_at),
     customerIdx: index("idx_sales_customer_id").on(table.customer_id),

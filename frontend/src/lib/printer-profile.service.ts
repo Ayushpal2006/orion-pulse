@@ -141,7 +141,7 @@ export const DEFAULT_PRINTER_PROFILES: PrinterProfile[] = [
     printerDpi: 203,
     receiptTemplate: "Compact",
     autoCut: true,
-    showLogo: false,
+    showLogo: true,
     showQr: true,
     showBarcode: false,
     marginTop: 0,

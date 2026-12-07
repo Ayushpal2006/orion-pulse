@@ -48,6 +48,7 @@ import {
   API_BASE_URL,
 } from "@/lib/api";
 import { InvoiceHistory } from "@/components/invoice-history";
+import { UdhaarPanel } from "@/components/udhaar-panel";
 
 export const Route = createFileRoute("/customers")({
   head: () => ({
@@ -208,6 +209,8 @@ function Customers() {
           </div>
         </div>
       </div>
+
+      <UdhaarPanel />
 
       <div className="card-soft p-3">
         <div className="relative">

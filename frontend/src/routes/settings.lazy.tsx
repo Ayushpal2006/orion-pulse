@@ -1,4 +1,6 @@
 import { createLazyFileRoute } from "@tanstack/react-router";
+import { LoyaltySettingsCard } from "@/components/loyalty-settings-card";
+import { AdminPinCard } from "@/components/admin-pin";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -225,7 +227,7 @@ const SECTIONS: SectionMeta[] = [
     icon: Key,
     description: "Change owner login password & account security",
     badge: "Auth",
-    keywords: ["security", "password", "owner", "login", "reset", "auth", "change password"],
+    keywords: ["security", "password", "owner", "login", "reset", "auth", "change password", "pin", "admin pin"],
   },
   {
     id: "stores",
@@ -1859,7 +1861,12 @@ function SettingsV2() {
           {activeSection === "organization" && <OrganizationSettingsSection />}
 
           {/* SECURITY & PASSWORD */}
-          {activeSection === "security" && <SecuritySettingsSection />}
+          {activeSection === "security" && (
+            <div className="space-y-6">
+              <SecuritySettingsSection />
+              <AdminPinCard />
+            </div>
+          )}
 
           {/* STORES MANAGEMENT */}
           {activeSection === "stores" && <StoresManagementSection />}
@@ -2522,6 +2529,8 @@ function SettingsV2() {
                   />
                 </div>
               </div>
+
+              <LoyaltySettingsCard />
             </div>
           )}
 

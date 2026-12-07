@@ -2,7 +2,12 @@ package com.apkabill.pos.plugins;
 
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.util.Base64;
@@ -85,6 +90,34 @@ public class InvoiceSharePlugin extends Plugin {
         return null;
     }
 
+    /** Stacks the page PNGs into one tall PNG. WhatsApp honours "jid" only for a single attachment. */
+    private File mergePages(ArrayList<File> pages, File dir) throws Exception {
+        ArrayList<Bitmap> bitmaps = new ArrayList<>();
+        int width = 0, height = 0;
+        for (File f : pages) {
+            Bitmap b = BitmapFactory.decodeFile(f.getAbsolutePath());
+            if (b == null) throw new Exception("Cannot read invoice page " + f.getName());
+            bitmaps.add(b);
+            width = Math.max(width, b.getWidth());
+            height += b.getHeight();
+        }
+        Bitmap merged = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(merged);
+        canvas.drawColor(Color.WHITE);
+        int y = 0;
+        for (Bitmap b : bitmaps) {
+            canvas.drawBitmap(b, (width - b.getWidth()) / 2f, y, null);
+            y += b.getHeight();
+            b.recycle();
+        }
+        File out = new File(dir, System.currentTimeMillis() + "-invoice-all-pages.png");
+        try (FileOutputStream fos = new FileOutputStream(out)) {
+            merged.compress(Bitmap.CompressFormat.PNG, 100, fos);
+        }
+        merged.recycle();
+        return out;
+    }
+
     private Intent buildBaseShareIntent(ArrayList<Uri> uris, String text, String title) {
         Intent intent;
         if (uris.size() == 1) {
@@ -135,6 +168,7 @@ public class InvoiceSharePlugin extends Plugin {
 
             String authority = getContext().getPackageName() + ".fileprovider";
             ArrayList<Uri> uris = new ArrayList<>();
+            ArrayList<File> pageFiles = new ArrayList<>();
 
             for (int i = 0; i < images.length(); i++) {
                 JSONObject item = images.getJSONObject(i);
@@ -157,8 +191,17 @@ public class InvoiceSharePlugin extends Plugin {
                     fos.flush();
                 }
 
-                Uri contentUri = FileProvider.getUriForFile(getContext(), authority, outFile);
-                uris.add(contentUri);
+                pageFiles.add(outFile);
+            }
+
+            // A customer number is known: send one image so WhatsApp can open that customer's chat.
+            if (customerPhone != null && pageFiles.size() > 1) {
+                File merged = mergePages(pageFiles, shareDir);
+                pageFiles.clear();
+                pageFiles.add(merged);
+            }
+            for (File f : pageFiles) {
+                uris.add(FileProvider.getUriForFile(getContext(), authority, f));
             }
 
             if (uris.isEmpty()) {
@@ -175,9 +218,6 @@ public class InvoiceSharePlugin extends Plugin {
                 // 1. Direct WhatsApp chat with customer phone + PNG attachment when valid customer phone & WhatsApp exist
                 if (customerPhone != null && whatsappPkg != null) {
                     try {
-                        Intent directWaIntent = buildBaseShareIntent(uris, text, title);
-                        directWaIntent.setPackage(whatsappPkg);
-                        directWaIntent.putExtra("jid", customerPhone + "@s.whatsapp.net");
                         for (Uri uri : uris) {
                             getContext().grantUriPermission(
                                 whatsappPkg,
@@ -185,7 +225,18 @@ public class InvoiceSharePlugin extends Plugin {
                                 Intent.FLAG_GRANT_READ_URI_PERMISSION
                             );
                         }
-                        activity.startActivity(directWaIntent);
+                        Intent directWaIntent = buildBaseShareIntent(uris, text, title);
+                        directWaIntent.putExtra("jid", customerPhone + "@s.whatsapp.net");
+                        // WhatsApp's share entry screen reads "jid" and jumps straight into that chat with
+                        // the image attached. Older builds lack the class: fall back to the package target.
+                        directWaIntent.setComponent(new ComponentName(whatsappPkg, "com.whatsapp.contact.picker.ContactPicker"));
+                        try {
+                            activity.startActivity(directWaIntent);
+                        } catch (Exception pickerUnavailable) {
+                            directWaIntent.setComponent(null);
+                            directWaIntent.setPackage(whatsappPkg);
+                            activity.startActivity(directWaIntent);
+                        }
                         JSObject res = new JSObject();
                         res.put("shared", true);
                         res.put("fileCount", fileCount);

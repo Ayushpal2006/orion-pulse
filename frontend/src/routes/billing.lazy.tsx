@@ -41,6 +41,7 @@ import {
   API_BASE_URL,
   apiFetch,
   logSaleAudit,
+  getSettingsApi,
 } from "@/lib/api";
 import { shareInvoiceToWhatsApp } from "@/lib/invoice-share";
 import { queueOfflineSale } from "@/lib/offline-db";
@@ -67,7 +68,7 @@ const payments: { label: Payment; hint: string }[] = [
   { label: "Cash", hint: "Drawer" },
   { label: "UPI", hint: "Scan QR" },
   { label: "Card", hint: "POS terminal" },
-  { label: "Wallet", hint: "Store credit" },
+  { label: "Wallet", hint: "Pay later" },
 ];
 
 const CHECKOUT_STEPS = [
@@ -124,6 +125,9 @@ function Billing() {
   const [checkoutResult, setCheckoutResult] = useState<any>(null);
   const [scanFlash, setScanFlash] = useState(false);
   const [tenderAmount, setTenderAmount] = useState<string>("");
+  // Udhaar: "Due / Credit" payment takes what the customer pays now; the rest goes on their account.
+  const [paidNow, setPaidNow] = useState<string>("");
+  const [redeemPoints, setRedeemPoints] = useState<string>("");
 
   // Cart / Bill-level discount states
   const [cartDiscount, setCartDiscount] = useState<string>("");
@@ -140,6 +144,19 @@ function Billing() {
   const [searchingCustomer, setSearchingCustomer] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
   const requireCustomerBeforeCheckout = useApp((s) => s.requireCustomerBeforeCheckout);
+  const { data: storeSettings } = useQuery({ queryKey: ["store-settings"], queryFn: getSettingsApi, staleTime: 5 * 60_000 });
+  const loyaltyOn = storeSettings?.loyalty_enabled === "1";
+  const pointValue = Number(storeSettings?.loyalty_point_value || 1) || 1;
+  const selectedCustomerId = selectedCustomer?.id ? Number(selectedCustomer.id) : 0;
+  const { data: customerAccount } = useQuery({
+    queryKey: ["customer-account", selectedCustomerId],
+    enabled: selectedCustomerId > 0,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const json = await (await apiFetch(`${API_BASE_URL}/customers/${selectedCustomerId}`)).json();
+      return { points: Number(json?.data?.loyalty_points ?? 0), due: Number(json?.data?.credit_balance ?? 0) / 100 };
+    },
+  });
   const [isChangingCustomer, setIsChangingCustomer] = useState(false);
   const [showCustomerRequiredAlert, setShowCustomerRequiredAlert] = useState(false);
 
@@ -348,15 +365,23 @@ function Billing() {
   }, [cart, numericCartDiscount, discountMode, roundOffEnabled]);
   const hasSelectedCustomer = mobile.length >= 10 && (name || knownCustomer);
 
-  const scan = () => {
-    const inStock = products.filter((p) => p.stock > 0);
-    if (inStock.length === 0) {
-      toast.error("No active products with stock available to scan.");
+  // Barcode scanners type the code and press Enter: add the exact barcode/SKU match (or the only result).
+  const addFromSearch = () => {
+    const code = q.trim().toLowerCase();
+    if (!code) return;
+    const exact = products.find((p) => p.barcode?.toLowerCase() === code || p.sku.toLowerCase() === code);
+    const p = exact || (filteredProducts.length === 1 ? filteredProducts[0] : undefined);
+    if (!p) {
+      if (!filteredProducts.length) toast.error(`No product with code ${q.trim()}`);
       return;
     }
-    const p = inStock[Math.floor(Math.random() * inStock.length)];
+    if (p.stock <= 0) {
+      toast.error(`${p.name} is out of stock`);
+      return;
+    }
     addToCart(p);
-    toast.success(`Scanned: ${p.name}`, { description: p.sku });
+    setQ("");
+    toast.success(`Added: ${p.name}`, { description: p.sku });
   };
 
   const getActiveCashierName = () => {
@@ -392,6 +417,10 @@ function Billing() {
 
     const sanitizedMobile = (mobile || "").replace(/\D/g, "");
     const isCustomerMissing = sanitizedMobile.length < 10;
+    if (payment === "Wallet" && isCustomerMissing) {
+      toast.error("Udhaar needs the customer's mobile number.");
+      return;
+    }
     if (requireCustomerBeforeCheckout && isCustomerMissing) {
       setShowCustomerRequiredAlert(true);
       return;
@@ -417,7 +446,9 @@ function Billing() {
         discount: totals.discount,
         gst: totals.gst,
         grandTotal: totals.total,
-        paidAmount: totals.total,
+        // Server charges the full bill unless this is udhaar; points are taken off on the server.
+        ...(payment === "Wallet" ? { paidAmount: Math.max(0, Number(paidNow) || 0) } : {}),
+        ...(Number(redeemPoints) > 0 ? { redeemPoints: Math.floor(Number(redeemPoints)) } : {}),
         items: cart.map((l) => ({
           productId: Number(l.productId),
           quantity: l.qty,
@@ -436,6 +467,9 @@ function Billing() {
       } catch (networkErr: any) {
         if (!isOfflineOrNetworkFailure(networkErr)) {
           throw networkErr;
+        }
+        if (payment === "Wallet" || Number(redeemPoints) > 0) {
+          throw new Error("Udhaar and loyalty points need internet. Connect and try again, or take full payment.");
         }
         console.warn(
           "[Checkout Flow] Offline / network unreachable, saving to Offline Sales Queue:",
@@ -537,6 +571,9 @@ function Billing() {
 
       clearCart();
       setCartDiscount("");
+      setPaidNow("");
+      setRedeemPoints("");
+      if (selectedCustomerId) queryClient.invalidateQueries({ queryKey: ["customer-account", selectedCustomerId] });
       setCustomerQuery("");
       setSelectedCustomer(null);
       setMobile("");
@@ -613,6 +650,12 @@ function Billing() {
                   // Detect barcode scanner burst input (fast keystrokes > 4 chars with rapid timing)
                   if (e.target.value.length > 4) triggerScanFlash();
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addFromSearch();
+                  }
+                }}
                 placeholder="Search item, SKU or barcode…"
                 className={cn(
                   "h-11 rounded-xl pl-9 transition-all duration-300 text-sm",
@@ -633,9 +676,6 @@ function Billing() {
                 </button>
               )}
             </div>
-            <Button onClick={scan} variant="outline" className="h-11 rounded-xl gap-1.5 px-3">
-              <ScanBarcode className="size-4" /> <span className="hidden sm:inline">Scan demo</span>
-            </Button>
             <ParkedSalesPopover />
           </div>
           {/* Keyboard shortcut hints (desktop only) */}
@@ -1125,7 +1165,7 @@ function Billing() {
                       )}
                     >
                       <div className="text-xs font-bold">
-                        {p.label === "Wallet" ? "Due / Credit" : p.label}
+                        {p.label === "Wallet" ? "Udhaar / Credit" : p.label}
                       </div>
                       <div
                         className={cn(
@@ -1185,6 +1225,63 @@ function Billing() {
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+              {payment === "Wallet" && cart.length > 0 && (
+                <div className="mt-3 space-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5">
+                  <label className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide" htmlFor="paid-now">
+                    Paid now (rest goes to udhaar)
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">₹</span>
+                    <input
+                      id="paid-now"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      placeholder="0"
+                      value={paidNow}
+                      onChange={(e) => setPaidNow(e.target.value)}
+                      className="h-9 w-full rounded-lg border border-border bg-elevated pl-6 pr-3 text-sm font-semibold tabular"
+                    />
+                  </div>
+                  <div className="text-xs text-amber-700 dark:text-amber-400">
+                    Udhaar on this bill: {inr(Math.max(0, totals.total - (Number(redeemPoints) || 0) * pointValue - (Number(paidNow) || 0)))}
+                  </div>
+                </div>
+              )}
+
+              {selectedCustomerId > 0 && customerAccount && (customerAccount.due !== 0 || (loyaltyOn && customerAccount.points > 0)) && (
+                <div className="mt-3 space-y-1.5 rounded-xl border border-border bg-surface p-2.5 text-xs">
+                  <div className="flex justify-between gap-2">
+                    {customerAccount.due !== 0 && (
+                      <span className={customerAccount.due > 0 ? "font-semibold text-rose-600" : "font-semibold text-emerald-600"}>
+                        {customerAccount.due > 0 ? `Old udhaar: ${inr(customerAccount.due)}` : `Advance: ${inr(-customerAccount.due)}`}
+                      </span>
+                    )}
+                    {loyaltyOn && customerAccount.points > 0 && (
+                      <span className="font-semibold text-primary">{customerAccount.points} points</span>
+                    )}
+                  </div>
+                  {loyaltyOn && customerAccount.points > 0 && cart.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <label htmlFor="redeem-points" className="whitespace-nowrap text-muted-foreground">Use points</label>
+                      <input
+                        id="redeem-points"
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={customerAccount.points}
+                        placeholder="0"
+                        value={redeemPoints}
+                        onChange={(e) =>
+                          setRedeemPoints(e.target.value === "" ? "" : String(Math.min(customerAccount.points, Math.max(0, Math.floor(Number(e.target.value) || 0)))))
+                        }
+                        className="h-8 w-24 rounded-lg border border-border bg-elevated px-2 text-sm font-semibold tabular"
+                      />
+                      {Number(redeemPoints) > 0 && <span className="text-emerald-600">−{inr(Number(redeemPoints) * pointValue)}</span>}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

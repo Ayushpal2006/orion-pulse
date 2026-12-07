@@ -83,6 +83,7 @@ import {
   editSuperAdminUser,
   updateSuperAdminUserStatus,
   resetSuperAdminUserPassword,
+  resetSuperAdminUserPin,
   getSuperAdminAuditLogs,
   getSuperAdminSystemHealth,
 } from "@/lib/api";
@@ -491,6 +492,35 @@ export function SuperAdminPage() {
       setEditUserSubmitting(false);
     }
   };
+
+  // Two-tap confirm: the first tap arms the button for 4 seconds, the second runs it.
+  const [armed, setArmed] = useState<string | null>(null);
+  const armOrRun = async (key: string, run: () => Promise<void>) => {
+    if (armed !== key) {
+      setArmed(key);
+      setTimeout(() => setArmed((k) => (k === key ? null : k)), 4000);
+      return;
+    }
+    setArmed(null);
+    try {
+      await run();
+    } catch (err: any) {
+      toast.error(err.message || "Failed");
+    }
+  };
+  const handleUserPasswordReset = (u: any) =>
+    armOrRun(`pw-${u.id}`, async () => {
+      const bytes = crypto.getRandomValues(new Uint8Array(6));
+      const pw = "Ab@" + Array.from(bytes, (b) => b.toString(36).padStart(2, "0")).join("").slice(0, 9);
+      await resetSuperAdminUserPassword(u.id, pw);
+      await navigator.clipboard?.writeText(pw).catch(() => {});
+      toast.success(`New password for ${u.email}: ${pw} (copied)`, { duration: 30000 });
+    });
+  const handleUserPinReset = (u: any) =>
+    armOrRun(`pin-${u.id}`, async () => {
+      await resetSuperAdminUserPin(u.id);
+      toast.success(`PIN cleared for ${u.email}. They will set a new one at next sign-in.`);
+    });
 
   const handleUserStatusChange = async (userId: number, status: string) => {
     try {
@@ -1270,6 +1300,24 @@ export function SuperAdminPage() {
                               >
                                 Edit
                               </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleUserPasswordReset(u)}
+                                className={cn("h-7 text-xs rounded-lg", armed === `pw-${u.id}` && "border-rose-500 text-rose-600")}
+                              >
+                                {armed === `pw-${u.id}` ? "Tap to confirm" : "New password"}
+                              </Button>
+                              {["owner", "admin", "manager"].includes(String(u.role || "").toLowerCase()) && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleUserPinReset(u)}
+                                  className={cn("h-7 text-xs rounded-lg", armed === `pin-${u.id}` && "border-rose-500 text-rose-600")}
+                                >
+                                  {armed === `pin-${u.id}` ? "Tap to confirm" : "Reset PIN"}
+                                </Button>
+                              )}
                               <Button
                                 size="sm"
                                 variant="ghost"

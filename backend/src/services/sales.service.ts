@@ -161,6 +161,9 @@ export class SalesService {
             .set({
               total_orders: Math.max(0, customer.total_orders - 1),
               lifetime_value: Math.max(0, customer.lifetime_value - sale.grand_total),
+              // Undo this bill's loyalty points and udhaar.
+              loyalty_points: Math.max(0, customer.loyalty_points - sale.loyalty_points_earned + sale.loyalty_points_redeemed),
+              credit_balance: customer.is_system || customer.phone === "0000000000" ? customer.credit_balance : customer.credit_balance - sale.balance,
               updated_at: new Date(),
             })
             .where(and(eq(customers.id, customer.id), eq(customers.organization_id, orgId), eq(customers.store_id, storeId)))
@@ -425,6 +428,8 @@ export class SalesService {
       const discountPaise = data.discountAmount !== undefined ? Math.round(data.discountAmount * 100) : oldSale.discount;
       const finalGstPaise = data.taxAmount !== undefined ? Math.round(data.taxAmount * 100) : totalGstPaise;
       const grandTotalPaise = Math.max(0, subtotalPaise - discountPaise + finalGstPaise);
+      // Keep an unpaid (udhaar) amount on the edited bill instead of marking it paid in full.
+      const newBalancePaise = Math.min(oldSale.balance ?? 0, grandTotalPaise);
 
       // 6. Adjust Customer Stats
       if (oldSale.customer_id) {
@@ -439,6 +444,7 @@ export class SalesService {
             .set({
               total_orders: Math.max(0, oldCust.total_orders - 1),
               lifetime_value: Math.max(0, oldCust.lifetime_value - oldSale.grand_total),
+              credit_balance: oldCust.is_system || oldCust.phone === "0000000000" ? oldCust.credit_balance : oldCust.credit_balance - oldSale.balance,
               updated_at: new Date(),
             })
             .where(and(eq(customers.id, oldCust.id), eq(customers.organization_id, orgId), eq(customers.store_id, storeId)));
@@ -457,6 +463,7 @@ export class SalesService {
             .set({
               total_orders: newCust.total_orders + 1,
               lifetime_value: newCust.lifetime_value + grandTotalPaise,
+              credit_balance: newCust.is_system || newCust.phone === "0000000000" ? newCust.credit_balance : newCust.credit_balance + newBalancePaise,
               last_visit: new Date(),
               updated_at: new Date(),
             })
@@ -474,8 +481,8 @@ export class SalesService {
           discount: discountPaise,
           gst: finalGstPaise,
           grand_total: grandTotalPaise,
-          paid_amount: grandTotalPaise,
-          balance: 0,
+          paid_amount: grandTotalPaise - newBalancePaise,
+          balance: newBalancePaise,
         })
         .where(and(eq(sales.id, saleId), eq(sales.organization_id, orgId), eq(sales.store_id, storeId)))
         .returning();
@@ -558,6 +565,8 @@ export class SalesService {
               .set({
                 total_orders: Math.max(0, customer.total_orders - 1),
                 lifetime_value: Math.max(0, customer.lifetime_value - sale.grand_total),
+                loyalty_points: Math.max(0, customer.loyalty_points - sale.loyalty_points_earned + sale.loyalty_points_redeemed),
+                credit_balance: customer.is_system || customer.phone === "0000000000" ? customer.credit_balance : customer.credit_balance - sale.balance,
                 updated_at: new Date(),
               })
               .where(and(eq(customers.id, customer.id), eq(customers.organization_id, orgId), eq(customers.store_id, storeId)));
