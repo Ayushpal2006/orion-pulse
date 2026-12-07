@@ -93,27 +93,36 @@ export class InventoryService {
       throw new ValidationError("Store and Organization context are required");
     }
 
-    const rows = await db
-      .select({
-        id: products.id,
-        name: products.name,
-        sku: products.sku,
-        stock: products.stock,
-        minimum_stock: products.minimum_stock,
-        reorder_quantity: products.reorder_quantity,
-        preferred_supplier: suppliers.company_name,
-      })
-      .from(products)
-      .leftJoin(suppliers, eq(products.preferred_supplier_id, suppliers.id))
-      .where(
-        and(
-          eq(products.is_active, 1),
-          eq(products.organization_id, organizationId),
-          eq(products.store_id, currentStoreId),
-          sql`${products.stock} <= ${products.minimum_stock}`
-        )
-      );
-
+    // One query: low-stock products, a suggested order quantity, and the supplier to order from
+    // (preferred supplier, else whoever this product was last bought from) with the last buying price.
+    const res: any = await db.execute(sql`
+      select p.id, p.name, p.sku, p.barcode, p.gst, p.selling_price, p.stock, p.minimum_stock, p.reorder_quantity,
+             greatest(1, case when p.reorder_quantity > 0 then p.reorder_quantity else p.minimum_stock * 2 - p.stock end) as suggested_qty,
+             coalesce(ps.id, lp.supplier_id) as supplier_id,
+             coalesce(ps.company_name, lp.company_name) as preferred_supplier,
+             coalesce(ps.phone, lp.phone) as supplier_phone,
+             coalesce(lp.purchase_price, p.purchase_price) as last_purchase_price
+      from products p
+      left join suppliers ps on ps.id = p.preferred_supplier_id and ps.store_id = p.store_id
+      left join lateral (
+        select po.supplier_id, s.company_name, s.phone, pi.purchase_price
+        from purchase_items pi
+        join purchase_orders po on po.id = pi.purchase_order_id
+        join suppliers s on s.id = po.supplier_id
+        where pi.product_id = p.id and po.store_id = p.store_id and po.status = 'COMPLETED'
+        order by po.id desc limit 1
+      ) lp on true
+      where p.is_active = 1 and p.organization_id = ${organizationId} and p.store_id = ${currentStoreId}
+        and p.stock <= p.minimum_stock
+      order by (p.stock - p.minimum_stock), p.name
+      limit 500
+    `);
+    const rows = (res.rows || []).map((r: any) => ({
+      ...r,
+      suggested_qty: Number(r.suggested_qty),
+      last_purchase_price: Number(r.last_purchase_price || 0) / 100, // paise -> rupees
+      selling_price: Number(r.selling_price || 0) / 100,
+    }));
     return rows;
   }
 

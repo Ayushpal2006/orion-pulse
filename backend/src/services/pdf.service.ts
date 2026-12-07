@@ -77,6 +77,14 @@ export class PdfService {
             if (receipt.shop.logo.startsWith("data:image/")) {
               const base64Data = receipt.shop.logo.split(",")[1];
               if (base64Data) logoBuffer = Buffer.from(base64Data, "base64");
+            } else if (/^https:\/\//.test(receipt.shop.logo)) {
+              // Cloudinary logo: pdfkit reads only PNG/JPEG, so ask for a small PNG.
+              const logoUrl = receipt.shop.logo.replace(
+                /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(?!w_)/,
+                "$1w_200,c_limit,f_png/"
+              );
+              const res = await fetch(logoUrl, { signal: AbortSignal.timeout(4000) });
+              if (res.ok) logoBuffer = Buffer.from(await res.arrayBuffer());
             } else {
               const cleanPath = receipt.shop.logo.replace(/^\//, "");
               const candidatePaths = [

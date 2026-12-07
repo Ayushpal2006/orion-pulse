@@ -1,4 +1,5 @@
 import { createLazyFileRoute } from "@tanstack/react-router";
+import { ReorderPanel } from "@/components/reorder-panel";
 import { useEffect, useMemo, useState } from "react";
 import {
   Search,
@@ -460,6 +461,7 @@ function PurchasesPage() {
       handleResetForm();
       setActiveTab("history");
       handleRefresh();
+      queryClient.invalidateQueries({ queryKey: ["reorder-suggestions"] });
     } catch (err: any) {
       toast.error(err.message || "Failed to record purchase");
     }
@@ -698,6 +700,27 @@ function PurchasesPage() {
 
       {activeTab === "history" ? (
         <>
+          <ReorderPanel
+            onReceive={(sid, rows, qty) => {
+              setEditId(null);
+              setSupplierId(sid);
+              setCartItems(
+                rows.map((r) => ({
+                  product_id: r.id,
+                  name: r.name,
+                  sku: r.sku,
+                  barcode: r.barcode || "",
+                  quantity: qty[r.id] ?? r.suggested_qty,
+                  purchase_price: r.last_purchase_price,
+                  selling_price: r.selling_price,
+                  gst: r.gst ?? 0,
+                  discount: 0,
+                })),
+              );
+              setActiveTab("form");
+            }}
+          />
+
           {/* Stats Bar */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="card-soft p-4 flex items-center gap-3">

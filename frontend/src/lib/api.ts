@@ -45,7 +45,7 @@ const getApiBaseUrl = (): string => {
 export function buildImageUrl(imageUrl: string | null | undefined): string | undefined {
   if (!imageUrl) return undefined;
   const trimmed = imageUrl.trim();
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+  if (/^(https?:|data:|blob:)/.test(trimmed)) {
     return trimmed;
   }
   return `${API_BASE_URL}${trimmed.startsWith("/") ? "" : "/"}${trimmed}`;
@@ -2281,6 +2281,18 @@ export async function updateSuperAdminUserStatus(id: number, status: string): Pr
     throw new Error(json.error || "Failed to update user status");
   }
   return json.data;
+}
+
+export async function resetSuperAdminUserPin(id: number): Promise<any> {
+  const res = await apiFetch(`${API_BASE_URL}/api/super-admin/users/${id}/reset-pin`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...getStoreHeaders() },
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.success) {
+    throw new Error((typeof json.error === "string" ? json.error : json.error?.message) || json.message || "Failed to reset PIN");
+  }
+  return json;
 }
 
 export async function resetSuperAdminUserPassword(id: number, newPassword: string): Promise<any> {

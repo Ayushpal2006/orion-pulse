@@ -330,13 +330,17 @@ export function formatWhatsAppInvoiceText(
     `Invoice: ${invoice.invoiceNumber}`,
     ...(invoice.dateTimeLabel ? [`Date: ${invoice.dateTimeLabel}`] : []),
     "",
+    // Without an attached image (web link), the items go in the text so the customer sees the whole bill.
+    ...(includeAttachmentNote || invoice.items.length === 0
+      ? []
+      : [...invoice.items.map((it) => `${it.qty} x ${it.name} = ${formatInrCurrency(it.lineTotal)}`), ""]),
     `Total Amount: ${formatInrCurrency(invoice.grandTotal)}`,
     `Paid: ${formatInrCurrency(invoice.paidAmount)}`,
     `Balance: ${formatInrCurrency(invoice.balance)}`,
     "",
     includeAttachmentNote
       ? "Your invoice image is attached."
-      : "Please find your invoice summary above.",
+      : "Your bill details are above.",
     ...(invoice.shopPhone ? ["", `Contact: ${invoice.shopPhone}`] : []),
     "",
     "Thank you for choosing us!",

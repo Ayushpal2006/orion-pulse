@@ -175,7 +175,8 @@ export function resolveModelLogoSource(model: UniversalReceiptModel | any): stri
       "",
   ).trim();
   if (!val || val === "/logo.png") return "";
-  return val;
+  // Thermal heads are at most 576 dots wide: ask Cloudinary for a small PNG instead of the original.
+  return val.replace(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(?!w_)/, "$1w_384,c_limit,f_png/");
 }
 
 async function rasterizeThermalLogoCanvas(

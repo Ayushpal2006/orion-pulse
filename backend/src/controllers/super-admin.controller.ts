@@ -801,6 +801,24 @@ export class SuperAdminController {
     }
   };
 
+  /** Clears a user's admin PIN and security questions; they set new ones on next sign-in. */
+  resetUserPin = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const id = parseInt(req.params.id as string, 10);
+      if (isNaN(id)) throw new ValidationError("Invalid user ID");
+      const [updated] = await db
+        .update(users)
+        .set({ admin_pin_hash: null, security_questions: null, pin_updated_at: null, updated_at: new Date() })
+        .where(eq(users.id, id))
+        .returning({ email: users.email, organization_id: users.organization_id, store_id: users.store_id });
+      if (!updated) throw new ValidationError("User not found");
+      await logAudit("SUPER_ADMIN_RESET_USER_PIN", `Cleared admin PIN for User #${id} (${updated.email})`, updated.organization_id, updated.store_id, id);
+      res.status(200).json({ success: true, message: "PIN cleared. The user will be asked to set a new PIN." });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   getAuditLogs = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { action, orgId, limit } = req.query as { action?: string; orgId?: string; limit?: string };

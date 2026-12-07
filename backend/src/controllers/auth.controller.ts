@@ -3,10 +3,11 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { db } from "../db";
 import { users, organizations, stores, audit_logs } from "../db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { env } from "../config/env";
 import { getTenantContext } from "../db/context";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
+import { ADMIN_ROLES, AdminPinService, assertNotLocked } from "../services/admin-pin.service";
 
 /** Login audit trail (never stores the password). audit_logs.store_id is required, so events
  *  without a known store are only written to the Worker log. */
@@ -22,7 +23,148 @@ async function recordAuthEvent(action: string, details: string, orgId: number | 
   }
 }
 
+const pinService = new AdminPinService();
+
 export class AuthController {
+  /** Cashiers of the current store that an owner/admin/manager can switch this device to. */
+  switchTargets = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser: any = (req as AuthenticatedRequest).user;
+      const { organizationId, currentStoreId } = getTenantContext();
+      if (!ADMIN_ROLES.includes(String(authUser?.role || "").toLowerCase())) {
+        res.json({ success: true, data: { cashiers: [] } });
+        return;
+      }
+      const rows = await db
+        .select({ id: users.id, name: users.name, role: users.role, status: users.status, is_active: users.is_active })
+        .from(users)
+        .where(and(eq(users.organization_id, organizationId), eq(users.store_id, currentStoreId)))
+        .limit(200);
+      const cashiers = rows
+        .filter((u) => u.role.toLowerCase() === "cashier" && u.status !== "disabled" && u.is_active !== 0)
+        .map((u) => ({ id: u.id, name: u.name }));
+      res.json({ success: true, data: { cashiers } });
+    } catch (e) { next(e); }
+  };
+
+  /** Owner/admin/manager hands this device to a cashier. Their own session is dropped: coming back needs the PIN. */
+  switchToCashier = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const authUser: any = (req as AuthenticatedRequest).user;
+      const { organizationId, currentStoreId } = getTenantContext();
+      if (!ADMIN_ROLES.includes(String(authUser?.role || "").toLowerCase())) {
+        res.status(403).json({ success: false, error: "Only owners, admins and managers can switch to a cashier" });
+        return;
+      }
+      const targetId = Number(req.body?.userId);
+      const [target] = Number.isInteger(targetId)
+        ? await db
+            .select({ id: users.id, name: users.name, email: users.email, role: users.role, status: users.status, is_active: users.is_active })
+            .from(users)
+            .where(and(eq(users.id, targetId), eq(users.organization_id, organizationId), eq(users.store_id, currentStoreId)))
+            .limit(1)
+        : [];
+      if (!target || target.role.toLowerCase() !== "cashier" || target.status === "disabled" || target.is_active === 0) {
+        res.status(404).json({ success: false, error: "Cashier not found in this store" });
+        return;
+      }
+      const token = jwt.sign(
+        { id: target.id, email: target.email, role: target.role, organization_id: organizationId, store_id: currentStoreId, name: target.name },
+        env.JWT_SECRET,
+        { expiresIn: env.JWT_EXPIRES_IN as any }
+      );
+      await recordAuthEvent("ROLE_SWITCH_TO_CASHIER", `user ${authUser.id} handed device to cashier ${target.id}`, organizationId, currentStoreId, authUser.id);
+      res.json({ success: true, data: { token, user: { id: target.id, name: target.name, email: target.email, role: target.role, organization_id: organizationId, store_id: currentStoreId } } });
+    } catch (e) { next(e); }
+  };
+
+  pinStatus = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      res.json({ success: true, data: await pinService.status((req as AuthenticatedRequest).user!.id) });
+    } catch (e) { next(e); }
+  };
+
+  setupPin = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const user: any = (req as AuthenticatedRequest).user;
+      await pinService.setup(user.id, req.body || {});
+      await recordAuthEvent("ADMIN_PIN_SET", `user ${user.id}`, user.organization_id ?? null, getTenantContext().currentStoreId || null, user.id);
+      res.json({ success: true });
+    } catch (e) { next(e); }
+  };
+
+  resetPin = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const user: any = (req as AuthenticatedRequest).user;
+      const storeId = getTenantContext().currentStoreId;
+      await pinService.resetWithAnswers(user.id, storeId, req.body || {});
+      await recordAuthEvent("ADMIN_PIN_RESET", `user ${user.id} via security questions`, user.organization_id ?? null, storeId || null, user.id);
+      res.json({ success: true });
+    } catch (e) { next(e); }
+  };
+
+  /**
+   * "Switch to admin" on a cashier's device: an owner, admin, or this store's manager types their own
+   * password; we return a short-lived token for that admin, scoped to the current store. The cashier
+   * session stays on the device and is restored when they switch back.
+   */
+  elevate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      // Either the admin's 4-digit PIN or their account password.
+      const pin = typeof req.body?.pin === "string" ? req.body.pin : "";
+      const password = typeof req.body?.password === "string" ? req.body.password : "";
+      const secret = pin || password;
+      const authUser: any = (req as AuthenticatedRequest).user;
+      const { organizationId, currentStoreId } = getTenantContext();
+      if (!secret || secret.length > 200 || (pin && !/^\d{4}$/.test(pin)) || !organizationId || !currentStoreId || !authUser) {
+        res.status(400).json({ success: false, error: pin ? "PIN must be 4 digits" : "PIN or password is required" });
+        return;
+      }
+      await assertNotLocked("ELEVATE_FAILED", currentStoreId);
+
+      const candidates = await db
+        .select({ id: users.id, name: users.name, email: users.email, role: users.role, store_id: users.store_id, password_hash: users.password_hash, admin_pin_hash: users.admin_pin_hash, status: users.status, is_active: users.is_active })
+        .from(users)
+        .where(and(eq(users.organization_id, organizationId), sql`lower(${users.role}) in ('owner', 'admin', 'manager')`))
+        .limit(20);
+
+      let admin: (typeof candidates)[number] | undefined;
+      for (const u of candidates) {
+        const hash = pin ? u.admin_pin_hash : u.password_hash;
+        if (u.status === "disabled" || u.is_active === 0 || !hash) continue;
+        if (u.role.toLowerCase() === "manager" && u.store_id !== currentStoreId) continue;
+        if (await bcrypt.compare(secret, hash).catch(() => false)) {
+          admin = u;
+          break;
+        }
+      }
+
+      if (!admin) {
+        await recordAuthEvent("ELEVATE_FAILED", `by user ${authUser.id} ip=${req.ip || "?"}`, organizationId, currentStoreId, authUser.id);
+        res.status(401).json({ success: false, error: pin ? "Wrong PIN" : "Wrong admin password" });
+        return;
+      }
+
+      const expiresInSec = 2 * 60 * 60;
+      const token = jwt.sign(
+        { id: admin.id, email: admin.email, role: admin.role, organization_id: organizationId, store_id: currentStoreId, name: admin.name, elevated_from: authUser.id },
+        env.JWT_SECRET,
+        { expiresIn: expiresInSec }
+      );
+      await recordAuthEvent("ROLE_ELEVATE", `user ${authUser.id} unlocked ${admin.role} ${admin.email}`, organizationId, currentStoreId, admin.id);
+      res.status(200).json({
+        success: true,
+        data: {
+          token,
+          expiresAt: Date.now() + expiresInSec * 1000,
+          user: { id: admin.id, name: admin.name, email: admin.email, role: admin.role, organization_id: organizationId, store_id: currentStoreId },
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { email, password } = req.body || {};
@@ -333,6 +475,7 @@ export class AuthController {
             role: user.role,
             organization_id: orgId,
             store_id: stId,
+            has_admin_pin: !!user.admin_pin_hash,
           },
           organization: org
             ? {

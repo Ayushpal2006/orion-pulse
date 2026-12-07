@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { sales, sale_items, products, customers, inventory_logs, audit_logs } from "../db/schema";
+import { sales, sale_items, customers, audit_logs, sync_jobs } from "../db/schema";
 import { eq, and, desc, like, sql } from "drizzle-orm";
 import { CheckoutRequest, CheckoutResponse } from "../types/checkout.types";
 import { ValidationError, NotFoundError } from "../utils/errors";
@@ -22,15 +22,61 @@ function cleanStaleIdempotencyKeys() {
   }
 }
 
+const CHECKOUT_SETTING_KEYS = [
+  "require_customer_before_checkout",
+  "require_customer",
+  "inv_prefix",
+  "invoicePrefix",
+  "google_sync_enabled",
+  "shop_name",
+  "storeName",
+  "store_name",
+  "shop_phone",
+  "phone",
+  "storePhone",
+  "loyalty_enabled",
+  "loyalty_points_per_100",
+  "loyalty_point_value",
+];
+
+/** One round trip for the store row, org row and the settings checkout reads. */
+async function loadCheckoutContext(storeId: number, orgId: number) {
+  const res: any = await db.execute(sql`
+    select st.name as store_name, st.phone as store_phone, o.invoice_prefix as org_prefix, o.phone as org_phone,
+      (select json_object_agg(s.key, s.value) from settings s
+        where s.store_id = st.id and s.key in (${sql.join(CHECKOUT_SETTING_KEYS.map((k) => sql`${k}`), sql`, `)})) as settings
+    from stores st left join organizations o on o.id = st.organization_id
+    where st.id = ${storeId} and st.organization_id = ${orgId}
+  `);
+  const row = res.rows?.[0];
+  if (!row) throw new ValidationError(`Store ${storeId} not found for this organization`);
+  const raw = row.settings;
+  const kv: Record<string, string | null> = (typeof raw === "string" ? JSON.parse(raw) : raw) || {};
+  // Same precedence as settingsRepository.get: first alias whose row exists (even ""), else fallback.
+  const setting = (keys: string[], fallback: string): string => {
+    for (const k of keys) if (kv[k] !== undefined && kv[k] !== null) return kv[k] as string;
+    return fallback;
+  };
+  const prefixSetting = setting(["inv_prefix", "invoicePrefix"], "");
+  const hasPrefixSetting = kv.inv_prefix != null || kv.invoicePrefix != null;
+  return {
+    setting,
+    invoicePrefix: hasPrefixSetting ? prefixSetting : row.org_prefix || "INV-",
+    googleSyncEnabled: setting(["google_sync_enabled"], "0") === "1",
+    shopName: setting(["shop_name", "storeName", "store_name"], "") || row.store_name || "",
+    shopPhone: setting(["shop_phone", "phone", "storePhone"], "") || row.store_phone || row.org_phone || "",
+  };
+}
+
 export class CheckoutService {
   private movementService = new InventoryMovementService();
 
-  async generateNextInvoiceNumber(storeId: number, txClient?: any): Promise<string> {
+  async generateNextInvoiceNumber(storeId: number, txClient?: any, knownPrefix?: string): Promise<string> {
     const client = txClient || db;
     const todayStr = getKolkataDateString();
     
-    // Load configured prefix setting dynamically from DB
-    const rawPrefix = await settingsRepository.get("inv_prefix", "INV-");
+    // Load configured prefix setting dynamically from DB (checkout passes it in, already loaded)
+    const rawPrefix = knownPrefix ?? (await settingsRepository.get("inv_prefix", "INV-"));
     const basePrefix = rawPrefix && rawPrefix.trim() !== "" ? rawPrefix.trim() : "INV-";
     
     const prefix = basePrefix.endsWith("-") || basePrefix.endsWith("/")
@@ -142,9 +188,10 @@ export class CheckoutService {
     }
 
     const tPreCheckStart = performance.now();
-    // 1. Load setting
-    const reqSetting1 = await settingsRepository.get("require_customer_before_checkout", "0");
-    const reqSetting2 = await settingsRepository.get("require_customer", "0");
+    // 1. Load every setting checkout needs in one query (was 4-15 separate reads).
+    const ctx = await loadCheckoutContext(storeId, orgId);
+    const reqSetting1 = ctx.setting(["require_customer_before_checkout"], "0");
+    const reqSetting2 = ctx.setting(["require_customer"], "0");
     const requireCustomer = reqSetting1 === "1" || reqSetting1 === "true" || reqSetting2 === "1" || reqSetting2 === "true";
     const walkInEnabled = !requireCustomer;
 
@@ -185,7 +232,7 @@ export class CheckoutService {
       ? `offline-${offlineId}`
       : `${storeId}-${isExplicitCustomer ? (sanitizedPhone || customerId) : "walkin"}-${request.paymentMethod}-${request.items
           .map((i) => `${i.productId}:${i.quantity}`)
-          .join(",")}`;
+          .join(",")}-${request.paidAmount ?? request.amountPaid ?? ""}-${request.balance ?? ""}-${(request as any).redeemPoints ?? ""}`;
 
     const now = Date.now();
     const cached = idempotencyCache.get(idempotencyKey);
@@ -285,7 +332,7 @@ export class CheckoutService {
 
       // 2. Generate next sequential invoice number
       const tInvStart = performance.now();
-      const invoiceNumber = await this.generateNextInvoiceNumber(storeId, tx);
+      const invoiceNumber = await this.generateNextInvoiceNumber(storeId, tx, ctx.invoicePrefix);
       const tInvTime = performance.now() - tInvStart;
       console.log("[Checkout Flow] Invoice Created:", invoiceNumber);
 
@@ -306,23 +353,26 @@ export class CheckoutService {
         return null;
       };
 
-      for (const item of request.items) {
-        const movementResult = await this.movementService.recordSale(
-          item.productId,
-          storeId,
-          item.quantity,
-          invoiceNumber,
-          request.cashierName || "System",
-          "POS Sale Checkout",
-          tx
-        );
-        const product = movementResult.product;
-
+      const batch = await this.movementService.recordSalesBatch(
+        request.items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
+        storeId,
+        orgId,
+        invoiceNumber,
+        request.cashierName || "System",
+        "POS Sale Checkout",
+        tx
+      );
+      for (const p of batch.updatedProducts) {
         syncProductsList.push({
-          ...product,
-          created_at: toISOStringSafe(product.created_at),
-          updated_at: toISOStringSafe(product.updated_at)
+          ...p,
+          created_at: toISOStringSafe(p.created_at),
+          updated_at: toISOStringSafe(p.updated_at)
         });
+      }
+
+      for (let lineIdx = 0; lineIdx < request.items.length; lineIdx++) {
+        const item = request.items[lineIdx];
+        const product = batch.lines[lineIdx].product;
 
         // Calculations
         let unitPricePaise = product.selling_price;
@@ -385,7 +435,28 @@ export class CheckoutService {
         }
       }
       const discount = Math.min(subtotal, cartDiscountPaise);
-      const grandTotal = Math.max(0, subtotal - discount + totalGst);
+      const billTotal = Math.max(0, subtotal - discount + totalGst);
+
+      // Loyalty: points pay part of the bill (after GST, like a payment); points are earned on what is left.
+      const loyaltyOn = ctx.setting(["loyalty_enabled"], "0") === "1";
+      // Older stores have a walk-in row with is_system = 0, so the shared phone also marks it.
+      const isSavedCustomer = isExplicitCustomer && !customer.is_system && customer.phone !== "0000000000";
+      const pointValuePaise = Math.max(1, Math.round(Number(ctx.setting(["loyalty_point_value"], "1")) * 100) || 100);
+      const requestedRedeem = Math.floor(Number((request as any).redeemPoints || 0));
+      let pointsRedeemed = 0;
+      let loyaltyDiscount = 0;
+      if (requestedRedeem > 0) {
+        if (!loyaltyOn) throw new ValidationError("Loyalty points are turned off for this store.");
+        if (!isSavedCustomer) throw new ValidationError("Select the customer to redeem loyalty points.");
+        if (requestedRedeem > (customer.loyalty_points ?? 0)) {
+          throw new ValidationError(`Customer has only ${customer.loyalty_points ?? 0} loyalty points.`);
+        }
+        pointsRedeemed = Math.min(requestedRedeem, Math.ceil(billTotal / pointValuePaise));
+        loyaltyDiscount = Math.min(billTotal, pointsRedeemed * pointValuePaise);
+      }
+      const grandTotal = billTotal - loyaltyDiscount;
+      const perHundred = Math.max(0, Number(ctx.setting(["loyalty_points_per_100"], "1")) || 0);
+      const pointsEarned = loyaltyOn && isSavedCustomer ? Math.floor((grandTotal / 10000) * perHundred) : 0;
       const rawPaid =
         request.paidAmount !== undefined && request.paidAmount !== null && (request.paidAmount as any) !== ""
           ? request.paidAmount
@@ -397,6 +468,12 @@ export class CheckoutService {
       const balance = request.balance !== undefined && request.balance !== null && (request.balance as any) !== ""
         ? Math.round(Number(request.balance) * 100)
         : Math.max(0, grandTotal - paidAmount);
+      if (!Number.isFinite(balance) || balance < 0 || balance > grandTotal) {
+        throw new ValidationError("Balance due must be between 0 and the bill total.");
+      }
+      // Udhaar is tracked only on a saved customer. A walk-in balance stays on the bill as before
+      // (older apps send their own rounded total as paidAmount, leaving a few paise) but owes nobody.
+      const creditAdded = isSavedCustomer ? balance : 0;
 
       const paymentDetailsJson = request.paymentDetails ? JSON.stringify(request.paymentDetails) : null;
 
@@ -420,6 +497,10 @@ export class CheckoutService {
           grand_total: grandTotal,
           paid_amount: paidAmount,
           balance: balance,
+          loyalty_points_earned: pointsEarned,
+          loyalty_points_redeemed: pointsRedeemed,
+          loyalty_discount: loyaltyDiscount,
+          credit_added: creditAdded,
           public_token: publicToken,
           pdf_url: "",
         })
@@ -470,20 +551,67 @@ export class CheckoutService {
 
       // 6. Update Customer profile metrics
       const tCustUpdateStart = performance.now();
-      const updatedOrders = (customer.total_orders ?? 0) + 1;
-      const updatedLtv = (customer.lifetime_value ?? 0) + grandTotal;
-
       const [updatedCustomer] = await tx
         .update(customers)
         .set({
-          total_orders: updatedOrders,
-          lifetime_value: updatedLtv,
+          total_orders: sql`coalesce(${customers.total_orders}, 0) + 1`,
+          lifetime_value: sql`coalesce(${customers.lifetime_value}, 0) + ${grandTotal}`,
+          loyalty_points: sql`${customers.loyalty_points} + ${pointsEarned - pointsRedeemed}`,
+          credit_balance: sql`${customers.credit_balance} + ${creditAdded}`,
           last_visit: new Date(),
           updated_at: new Date(),
         })
-        .where(eq(customers.id, customer.id))
+        .where(and(eq(customers.id, customer.id), eq(customers.organization_id, orgId)))
         .returning();
       const tCustUpdateTime = performance.now() - tCustUpdateStart;
+
+      // Google Sheets sync jobs: written in the same transaction (a rolled-back sale leaves none)
+      // and only when the store has Sheets sync on. Disabled stores used to write 2+2N jobs per sale
+      // that the queue then failed one by one.
+      if (ctx.googleSyncEnabled) {
+        const nowIso = new Date().toISOString();
+        const jobs: { job_type: string; payload: any }[] = batch.lines.map((l) => ({
+          job_type: "inventory_movement",
+          payload: {
+            created_at: nowIso,
+            product_id: l.product.id,
+            product_name: l.product.name,
+            movement_type: "SALE",
+            reference_id: invoiceNumber,
+            quantity: l.quantity,
+            previous_stock: l.previousStock,
+            new_stock: l.newStock,
+            reason: "POS Sale Checkout",
+          },
+        }));
+        jobs.push({
+          job_type: "sale",
+          payload: {
+            invoiceNumber,
+            date: formatInTimeZone(new Date(), "Asia/Kolkata", "yyyy-MM-dd"),
+            time: formatInTimeZone(new Date(), "Asia/Kolkata", "hh:mm a"),
+            cashier: request.cashierName || "System",
+            paymentMethod: request.paymentMethod,
+            subtotal: subtotal / 100,
+            discount: discount / 100,
+            gst: totalGst / 100,
+            grandTotal: grandTotal / 100,
+            publicToken,
+          },
+        });
+        jobs.push({ job_type: "customer", payload: updatedCustomer });
+        for (const p of syncProductsList) jobs.push({ job_type: "product", payload: p });
+        await tx.insert(sync_jobs).values(
+          jobs.map((j) => ({
+            organization_id: orgId,
+            store_id: storeId,
+            job_type: j.job_type,
+            payload: JSON.stringify(j.payload),
+            status: "pending",
+            retry_count: 0,
+          }))
+        );
+      }
 
       // 7. Atomic KOT Generation for Kitchen Items
       const kitchenItems = processedItems
@@ -526,6 +654,11 @@ export class CheckoutService {
         paidAmount: paidAmount / 100,
         balance: balance / 100,
         total: grandTotal / 100,
+        loyaltyPointsEarned: pointsEarned,
+        loyaltyPointsRedeemed: pointsRedeemed,
+        loyaltyDiscount: loyaltyDiscount / 100,
+        customerLoyaltyPoints: updatedCustomer.loyalty_points,
+        customerCreditBalance: updatedCustomer.credit_balance / 100,
         publicToken,
         kot: generatedKot,
         items: processedItems.map((item) => ({
@@ -569,16 +702,19 @@ export class CheckoutService {
       const normalizedPhone = normalizeWhatsAppPhone(result.syncCustomer?.phone);
 
       if (!isSystemWalkIn && normalizedPhone) {
-        const { SalesService } = require("./sales.service");
-        const shareService = new ShareService();
-        const salesService = new SalesService();
-
-        // Text-only WhatsApp link: skip the ~400 KB logo read.
-        const receipt = await salesService.getReceipt(result.invoice, { withLogo: false });
-        if (receipt) {
-          whatsappUrl = shareService.generateWhatsAppLink(receipt);
-          whatsappPrepared = true;
-        }
+        // Built from data already in memory: no receipt re-read (was ~8 queries per sale).
+        const nowDate = new Date();
+        whatsappUrl = new ShareService().generateWhatsAppLink({
+          invoiceNumber: result.invoice,
+          date: formatInTimeZone(nowDate, "Asia/Kolkata", "dd MMM yyyy"),
+          time: formatInTimeZone(nowDate, "Asia/Kolkata", "hh:mm a"),
+          grandTotal: result.grandTotal,
+          paidAmount: result.paidAmount,
+          balance: result.balance,
+          customer: { name: result.syncCustomer?.name, phone: result.syncCustomer?.phone },
+          branding: { shopName: ctx.shopName, phone: ctx.shopPhone },
+        });
+        whatsappPrepared = true;
       } else if (!isSystemWalkIn && !normalizedPhone) {
         whatsappPrepared = false;
         whatsappError = "Sale completed successfully. Customer phone number is required to share on WhatsApp.";
@@ -604,41 +740,16 @@ export class CheckoutService {
       idempotencyCache.set(scopedOfflineKey, { timestamp: Date.now(), response: finalResult });
     }
 
-    // Enqueue background sync/notifications asynchronously outside response thread
-    setImmediate(() => {
-      try {
-        const { SyncQueueManager } = require("./sync.service");
-        
-        // A. Sale Sync (result totals are already converted to rupees at lines 461-465)
-        const syncPayload = {
-          invoiceNumber: result.invoice,
-          date: formatInTimeZone(new Date(), "Asia/Kolkata", "yyyy-MM-dd"),
-          time: formatInTimeZone(new Date(), "Asia/Kolkata", "hh:mm a"),
-          cashier: request.cashierName || "System",
-          paymentMethod: request.paymentMethod,
-          subtotal: result.subtotal,
-          discount: result.discount,
-          gst: result.gst,
-          grandTotal: result.grandTotal,
-          publicToken: result.publicToken
-        };
-        SyncQueueManager.getInstance().enqueue("sale", syncPayload);
-
-        // B. Customer Sync
-        if (result.syncCustomer) {
-          SyncQueueManager.getInstance().enqueue("customer", result.syncCustomer);
+    if (ctx.googleSyncEnabled) {
+      setImmediate(() => {
+        try {
+          const { SyncQueueManager } = require("./sync.service");
+          SyncQueueManager.getInstance().processQueue().catch(() => {});
+        } catch (e) {
+          // safe ignore if manager is uninitialized
         }
-
-        // C. Products Sync
-        if (result.syncProducts && Array.isArray(result.syncProducts)) {
-          for (const prod of result.syncProducts) {
-            SyncQueueManager.getInstance().enqueue("product", prod);
-          }
-        }
-      } catch (e) {
-        // safe ignore if manager is uninitialized
-      }
-    });
+      });
+    }
 
     idempotencyCache.set(idempotencyKey, { timestamp: Date.now(), response: finalResult });
     return finalResult;

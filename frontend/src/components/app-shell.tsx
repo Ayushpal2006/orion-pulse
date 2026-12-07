@@ -36,8 +36,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -52,6 +50,9 @@ import {
 import { useApp, type Role } from "@/lib/store";
 import { CommandPalette } from "./command-palette";
 import { ThemeToggle, useThemeInit } from "./theme-toggle";
+import { LowStockBell } from "./reorder-panel";
+import { AdminUnlockDialog, RoleSwitchItems, isElevated, useElevationExpiry } from "./admin-unlock";
+import { PinSetupPrompt } from "./admin-pin";
 import { cn } from "@/lib/utils";
 import {
   getProducts,
@@ -270,7 +271,7 @@ const navTree: NavElement[] = [
     label: "Dashboard",
     icon: LayoutDashboard,
     exact: true,
-    roles: ["Super Admin", "Admin", "Manager"],
+    roles: ["Super Admin", "Admin", "Manager", "Cashier"],
   },
   {
     to: "/billing",
@@ -397,6 +398,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     });
   }, [pathname]);
 
+  const [unlockOpen, setUnlockOpen] = useState(false);
+  const elevated = typeof window !== "undefined" && isElevated();
+  useElevationExpiry();
+
   const handleLogout = async () => {
     try {
       await logoutApi();
@@ -411,6 +416,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       localStorage.removeItem("currentStoreId");
       localStorage.removeItem("apka_cached_session");
       localStorage.removeItem("apka_cached_stores");
+      localStorage.removeItem("orion_cashier_session");
+      localStorage.removeItem("orion_elevated_until");
       window.location.href = "/login";
     }
   };
@@ -432,7 +439,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     // 1. Cashier is restricted to /billing, /customers, /products
     if (roleLower === "cashier") {
       const isAllowedForCashier =
-        pathname === "/billing" || pathname === "/customers" || pathname === "/products";
+        pathname === "/" ||
+        pathname === "/dashboard" ||
+        pathname === "/billing" ||
+        pathname === "/customers" ||
+        pathname === "/products";
       if (!isAllowedForCashier) {
         window.location.href = "/billing";
         return;
@@ -777,6 +788,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             <OfflineBadge />
           </div>
 
+          {(role === "Admin" || role === "Manager") && <LowStockBell />}
+
           <ThemeToggle />
 
           <DropdownMenu>
@@ -802,19 +815,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <span className="text-[10px] text-muted-foreground">Signed in as {role}</span>
                 </div>
               </DropdownMenuLabel>
-              {role !== "Cashier" && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-                    Switch role
-                  </DropdownMenuLabel>
-                  <DropdownMenuRadioGroup value={role} onValueChange={(v) => setRole(v as Role)}>
-                    <DropdownMenuRadioItem value="Admin">Organization Admin</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="Manager">Store Manager</DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="Cashier">Cashier</DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-                </>
-              )}
+              <RoleSwitchItems role={role} elevated={elevated} onUnlock={() => setUnlockOpen(true)} />
               <DropdownMenuSeparator />
               {role !== "Cashier" && (
                 <DropdownMenuItem asChild>
@@ -833,6 +834,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           </DropdownMenu>
         </div>
       </header>
+      <AdminUnlockDialog open={unlockOpen} onOpenChange={setUnlockOpen} />
+      <PinSetupPrompt user={currentUser} />
 
       {/* Main */}
       <main className="pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:pb-8 lg:pl-60">
@@ -841,9 +844,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Mobile bottom nav (respects Android gesture navigation bar safe area) */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-border bg-elevated/95 backdrop-blur pb-[env(safe-area-inset-bottom)] lg:hidden">
-        <div className={cn("grid", role === "Cashier" ? "grid-cols-3" : "grid-cols-5")}>
+        <div className={cn("grid", role === "Cashier" ? "grid-cols-4" : "grid-cols-5")}>
           {(role === "Cashier"
             ? [
+                { to: "/", label: "Home", icon: LayoutDashboard, exact: true },
                 { to: "/billing", label: "Billing", icon: ShoppingCart },
                 { to: "/products", label: "Products", icon: Package },
                 { to: "/customers", label: "Customers", icon: Users },

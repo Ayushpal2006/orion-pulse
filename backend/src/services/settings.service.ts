@@ -1,4 +1,7 @@
 import { settingsRepository } from "../repositories";
+import { getCloudinaryCreds, uploadImageToCloudinary } from "../utils/cloudinary-upload";
+import { getTenantContext } from "../db/context";
+import { ValidationError } from "../utils/errors";
 import { PdfCleanupService, getMsUntilKolkata2AM } from "./pdf-cleanup.service";
 import { PostgresBackupProvider } from "../storage/postgres-backup.provider";
 import { databaseConfig } from "../config/database";
@@ -15,7 +18,25 @@ export class SettingsService {
   }
 
   async updateSettings(settings: Record<string, string>): Promise<void> {
-    await settingsRepository.setMany(settings);
+    await settingsRepository.setMany(await this.moveLogoToCloudinary(settings));
+  }
+
+  /**
+   * A logo sent as a data URL (~400 KB) is uploaded to Cloudinary and only its URL is stored, so
+   * settings reads, receipts and sync pulls stop moving the image through the database.
+   * Without Cloudinary credentials the data URL is stored as before.
+   */
+  private async moveLogoToCloudinary(settings: Record<string, string>): Promise<Record<string, string>> {
+    const logoKey = ["logo", "logoUrl", "logo_url"].find((k) => typeof settings[k] === "string" && settings[k].startsWith("data:image/"));
+    if (!logoKey || !getCloudinaryCreds()) return settings;
+    const dataUrl = settings[logoKey];
+    if (!/^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,/.test(dataUrl)) throw new ValidationError("Logo must be a PNG, JPG, WebP, GIF or SVG image");
+    if (dataUrl.length > 3_000_000) throw new ValidationError("Logo is too large (max about 2 MB)");
+    const { organizationId, currentStoreId } = getTenantContext();
+    const url = await uploadImageToCloudinary(dataUrl, `apkabill/logos/org_${organizationId || 0}`, `store_${currentStoreId || 0}`);
+    const out = { ...settings };
+    for (const k of ["logo", "logoUrl", "logo_url"]) if (k in out) out[k] = url;
+    return out;
   }
 
   async getStorageStatus(): Promise<any> {

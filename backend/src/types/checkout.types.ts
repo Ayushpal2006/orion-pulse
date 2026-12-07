@@ -18,6 +18,7 @@ export interface CheckoutRequest {
   discount?: number;
   subtotal?: number;
   paidAmount?: number;
+  redeemPoints?: number;
   balance?: number;
   paymentDetails?: any;
   tableNo?: string;

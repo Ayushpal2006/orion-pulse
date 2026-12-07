@@ -34,9 +34,23 @@ export class SyncQueueManager {
     return SyncQueueManager.instance;
   }
 
+  // Per-store "is Sheets sync on" flag, cached so disabled stores write no jobs at all
+  // (the queue only fails them later). shortcut: per-isolate cache, a toggle takes up to 60 s to apply.
+  private enabledCache = new Map<number, { on: boolean; at: number }>();
+
+  private async isSyncEnabled(storeId: number | undefined): Promise<boolean> {
+    if (!storeId) return true;
+    const hit = this.enabledCache.get(storeId);
+    if (hit && Date.now() - hit.at < 60_000) return hit.on;
+    const on = (await settingsRepository.get("google_sync_enabled", "0")) === "1";
+    this.enabledCache.set(storeId, { on, at: Date.now() });
+    return on;
+  }
+
   enqueue(jobType: string, payload: any): void {
-    syncRepository.enqueue(jobType, payload)
-      .then(() => this.processQueue())
+    const { currentStoreId } = getTenantContext();
+    this.isSyncEnabled(currentStoreId)
+      .then((on) => (on ? syncRepository.enqueue(jobType, payload).then(() => this.processQueue()) : undefined))
       .catch((err) => console.error("❌ Failed to enqueue sync job:", err));
   }
 

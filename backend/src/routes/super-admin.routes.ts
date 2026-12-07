@@ -35,6 +35,7 @@ router.post("/users", controller.createUser);
 router.put("/users/:id", controller.editUser);
 router.patch("/users/:id/status", controller.updateUserStatus);
 router.post("/users/:id/reset-password", controller.resetUserPassword);
+router.post("/users/:id/reset-pin", controller.resetUserPin);
 
 // Audit Logs & System Telemetry
 router.get("/audit-logs", controller.getAuditLogs);

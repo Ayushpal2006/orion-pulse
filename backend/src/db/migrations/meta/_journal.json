@@ -183,6 +183,27 @@
       "when": 1784900010000,
       "tag": "0025_add_settings_updated_at",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1784900011000,
+      "tag": "0026_unique_sales_invoice_number",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1784900012000,
+      "tag": "0027_loyalty_and_customer_credit",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1784900013000,
+      "tag": "0028_admin_pin",
+      "breakpoints": true
     }
   ]
 }

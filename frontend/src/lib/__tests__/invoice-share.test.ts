@@ -183,6 +183,31 @@ describe("Invoice Share Cross-Platform Coordinator", () => {
     paidAmount: 100,
     balance: 0,
   };
+  // The share sheet is used only when no customer number was typed.
+  const noPhoneReceipt = { ...sampleReceipt, customer: { name: "Kiran Patel", phone: "" } };
+
+  it("with a customer number, opens that WhatsApp chat directly instead of the share sheet", async () => {
+    let shareSheetUsed = false;
+    let openedUrl = "";
+    const result = await shareInvoiceToWhatsApp(sampleReceipt, undefined, {
+      isNativeAndroid: () => false,
+      generateImages: async (inv: any) => [makeFakeImage(`${inv.invoiceNumber}.png`)],
+      canShareFiles: () => true,
+      webShare: async () => {
+        shareSheetUsed = true;
+      },
+      copyImage: async () => false,
+      copyText: async () => true,
+      downloadImage: () => {},
+      preOpenWindow: () => ({ navigate: (u: string) => { openedUrl = u; }, close: () => {} }),
+      openWhatsAppUrl: (u: string) => { openedUrl = u; return true; },
+    } as any);
+    assert.equal(shareSheetUsed, false);
+    assert.equal(result.mode, "web_fallback");
+    assert.match(openedUrl, /^https:\/\/wa\.me\/919811122333\?text=/);
+    assert.match(decodeURIComponent(openedUrl.split("?text=")[1]), /Sugar 1kg/);
+  });
+
 
   it("opens native share sheet on Capacitor Android with generated PNG(s) and INR text", async () => {
     let nativePayload: any = null;
@@ -206,7 +231,7 @@ describe("Invoice Share Cross-Platform Coordinator", () => {
 
   it("uses Web Share API with file attachments when supported in mobile browsers", async () => {
     let sharedData: any = null;
-    const result = await shareInvoiceToWhatsApp(sampleReceipt, undefined, {
+    const result = await shareInvoiceToWhatsApp(noPhoneReceipt, undefined, {
       isNativeAndroid: () => false,
       generateImages: async (inv) => [makeFakeImage(`${inv.invoiceNumber}.png`)],
       canShareFiles: () => true,
@@ -223,7 +248,7 @@ describe("Invoice Share Cross-Platform Coordinator", () => {
 
   it("returns cancelled status gracefully when user dismisses Web Share sheet", async () => {
     let fallbackCalled = false;
-    const result = await shareInvoiceToWhatsApp(sampleReceipt, undefined, {
+    const result = await shareInvoiceToWhatsApp(noPhoneReceipt, undefined, {
       isNativeAndroid: () => false,
       generateImages: async (inv) => [makeFakeImage(`${inv.invoiceNumber}.png`)],
       canShareFiles: () => true,
@@ -306,7 +331,7 @@ describe("Invoice Share Cross-Platform Coordinator", () => {
   it("desktop with file Web Share: shares File + caption, keeps clipboard copy as safety net", async () => {
     let shared: any = null;
     let copyStarted = false;
-    const result = await shareInvoiceToWhatsApp(sampleReceipt, undefined, {
+    const result = await shareInvoiceToWhatsApp(noPhoneReceipt, undefined, {
       isNativeAndroid: () => false,
       generateImages: async (inv) => [makeFakeImage(`${inv.invoiceNumber}.png`)],
       canShareFiles: () => true,
