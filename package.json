@@ -13,11 +13,10 @@
     "dev": "node scripts/run-local.mjs dev",
     "dev:backend": "node scripts/run-local.mjs dev:backend",
     "dev:frontend": "npm run dev --workspace=tanstack_start_ts",
-    "start": "node scripts/run-local.mjs start"
+    "start": "node scripts/run-local.mjs start",
+    "setup:cloudinary": "bash scripts/set-cloudinary.sh"
   },
   "dependencies": {
     "typescript": "^5.9.3"
   }
 }
-
-

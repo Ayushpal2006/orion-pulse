@@ -4,6 +4,7 @@ import { logger } from "../logger/logger";
 import { getTenantContext, storeStorage } from "../db/context";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
 import { getCloudinaryCreds, uploadImageToCloudinary } from "../utils/cloudinary-upload";
+import { ProductAutofillService } from "../services/product-autofill.service";
 import { GoogleSyncDispatcher } from "../services/google-sync-dispatcher.service";
 
 export class ProductController {
@@ -189,6 +190,23 @@ export class ProductController {
         res.status(200).json({ success: true, imageUrl: secureUrl, data: updatedProduct });
       });
     } catch (error) {
+      next(error);
+    }
+  };
+
+  /** POST /products/auto-fill { photos?: boolean, exclude?: number[] }: categories from names, then photos in small batches. */
+  autoFill = async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const svc = new ProductAutofillService();
+      const categorized = await svc.fillCategories();
+      const exclude = Array.isArray(req.body?.exclude) ? req.body.exclude.map(Number).filter(Number.isFinite) : [];
+      const photos = req.body?.photos ? await svc.fillPhotos(6, exclude) : null;
+      res.status(200).json({ success: true, data: { categorized, ...(photos || {}) } });
+    } catch (error: any) {
+      if (error?.statusCode === 503) {
+        res.status(503).json({ success: false, message: error.message, error: error.message });
+        return;
+      }
       next(error);
     }
   };

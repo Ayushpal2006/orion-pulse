@@ -2,6 +2,7 @@ import { productRepository } from "../repositories";
 import { CreateProductDTO, UpdateProductDTO, Product } from "../types/product.types";
 import { ValidationError, NotFoundError } from "../utils/errors";
 import { imageService } from "./image.service";
+import { guessCategory, isUnsetCategory } from "../utils/auto-category";
 
 export { ValidationError, NotFoundError };
 
@@ -41,6 +42,9 @@ export class ProductService {
       }
     }
 
+    if (isUnsetCategory(dto.category)) {
+      dto = { ...dto, category: guessCategory(dto.name) ?? dto.category };
+    }
     const product = await this.repository.create(dto);
     try {
       const { SyncQueueManager } = require("./sync.service");

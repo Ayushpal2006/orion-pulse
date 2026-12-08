@@ -1,7 +1,7 @@
 import { createLazyFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import JsBarcode from "jsbarcode";
-import { Plus, Search, ScanBarcode as BarcodeIcon, ArrowUpDown, Pencil } from "lucide-react";
+import { Plus, Search, ScanBarcode as BarcodeIcon, ArrowUpDown, Pencil, Sparkles, Loader2 } from "lucide-react";
 import { EditProductPriceDialog } from "@/components/edit-product-price-dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -36,7 +36,7 @@ import { StockAdjustmentDialog } from "@/components/stock-adjustment-dialog";
 import { ProductDetailsDrawer } from "@/components/product-details-drawer";
 import { EmptyState } from "@/components/empty-state";
 import { useQueryClient } from "@tanstack/react-query";
-import { getProducts, deleteProductApi, createProduct } from "@/lib/api";
+import { getProducts, deleteProductApi, createProduct, apiFetch, API_BASE_URL } from "@/lib/api";
 
 export const Route = createLazyFileRoute("/inventory")({
   component: Inventory,
@@ -106,6 +106,67 @@ export function Inventory() {
       setLoading(false);
     }
   };
+
+  const [autoFilling, setAutoFilling] = useState(false);
+  const activeStoreId = useApp((s) => s.activeStoreId);
+
+  const postAutoFill = async (body: object) => {
+    const res = await apiFetch(`${API_BASE_URL}/products/auto-fill`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json?.success === false) {
+      throw new Error((typeof json?.error === "string" && json.error) || json?.message || `Request failed (${res.status})`);
+    }
+    return json.data as { categorized: number; added?: number; remaining?: number; failedIds?: number[] };
+  };
+
+  const reloadProducts = async () => {
+    queryClient.removeQueries({ queryKey: ["products"] });
+    await loadProducts();
+  };
+
+  // Photos (from the product name) and categories for every product that has none. Existing ones are kept.
+  const autoFillPhotos = async () => {
+    setAutoFilling(true);
+    const id = toast.loading("Adding photos and categories…");
+    let added = 0;
+    const failed: number[] = [];
+    try {
+      for (let round = 0; round < 100; round++) {
+        const r = await postAutoFill({ photos: true, exclude: failed });
+        added += r.added || 0;
+        failed.push(...(r.failedIds || []));
+        toast.loading(`Added ${added} photo${added === 1 ? "" : "s"}…`, { id });
+        if (!r.remaining) break;
+      }
+      toast.success(`Done: ${added} photo${added === 1 ? "" : "s"} added`, {
+        id,
+        description: failed.length ? `${failed.length} could not be added. Try again later.` : undefined,
+      });
+      await reloadProducts();
+    } catch (e: any) {
+      toast.error("Could not add photos", { id, description: e?.message });
+    } finally {
+      setAutoFilling(false);
+    }
+  };
+
+  // Once per store: give products with no category one from their name (e.g. "Amul Butter" -> Dairy).
+  useEffect(() => {
+    if (!canEdit) return;
+    const key = `orion_autocat_done_${activeStoreId || 0}`;
+    if (localStorage.getItem(key)) return;
+    postAutoFill({ photos: false })
+      .then((r) => {
+        localStorage.setItem(key, "1");
+        if (r.categorized > 0) reloadProducts();
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canEdit, activeStoreId]);
 
   useEffect(() => {
     if (products.length === 0) {
@@ -179,9 +240,15 @@ export function Inventory() {
           </p>
         </div>
         {canEdit && (
-          <Button onClick={openAdd} className="hidden h-11 rounded-xl sm:inline-flex">
-            <Plus className="mr-2 size-4" /> Add product
-          </Button>
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={autoFillPhotos} disabled={autoFilling} className="h-11 rounded-xl">
+              {autoFilling ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Sparkles className="mr-2 size-4" />}
+              Auto photos
+            </Button>
+            <Button onClick={openAdd} className="hidden h-11 rounded-xl sm:inline-flex">
+              <Plus className="mr-2 size-4" /> Add product
+            </Button>
+          </div>
         )}
       </div>
 
