@@ -319,8 +319,13 @@ export function formatWhatsAppInvoiceText(
   invoice: NormalizedInvoiceData,
   opts?: { includeAttachmentNote?: boolean },
 ): string {
-  const greeting = invoice.hasNamedCustomer ? `Hello ${invoice.customerName},` : "Hello,";
   const includeAttachmentNote = opts?.includeAttachmentNote !== false;
+  const custom = typeof localStorage !== "undefined" ? localStorage.getItem("orion_wa_template_sales_invoice") : null;
+  // The editor's old default (with links to a site we do not serve) counts as "not customised".
+  if (custom && custom.trim() && !custom.includes("{invoice_link}\nPayment Link: {payment_link}")) {
+    return renderInvoiceTemplate(custom, invoice);
+  }
+  const greeting = invoice.hasNamedCustomer ? `Hello ${invoice.customerName},` : "Hello,";
 
   const lines: string[] = [
     greeting,
@@ -347,6 +352,27 @@ export function formatWhatsAppInvoiceText(
   ];
 
   return lines.join("\n");
+}
+
+/** The owner's own message from Settings → WhatsApp, with {placeholders} filled from this bill. */
+export function renderInvoiceTemplate(template: string, invoice: NormalizedInvoiceData): string {
+  const money = (n: number) => (Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const values: Record<string, string> = {
+    customer_name: invoice.hasNamedCustomer ? invoice.customerName : "",
+    shop_name: invoice.shopName,
+    shop_phone: invoice.shopPhone,
+    invoice_number: invoice.invoiceNumber,
+    date: invoice.dateTimeLabel,
+    items: invoice.items.map((it) => `${it.qty} x ${it.name} = ${formatInrCurrency(it.lineTotal)}`).join("\n"),
+    amount: money(invoice.grandTotal),
+    paid: money(invoice.paidAmount),
+    balance_due: money(invoice.balance),
+  };
+  return template
+    .replace(/\{(\w+)\}/g, (tag, key) => (key in values ? values[key] : key.endsWith("_link") ? "" : tag))
+    .replace(/Namaste ,? ?🙏/g, "Namaste 🙏")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 /**

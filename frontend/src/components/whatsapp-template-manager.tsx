@@ -26,7 +26,7 @@ import {
   resolvePlaceholderValues,
   type WhatsAppTemplateConfig,
 } from "@/lib/whatsapp-templates";
-import { apiFetch, API_BASE_URL } from "@/lib/api";
+import { apiFetch, API_BASE_URL, updateSettingsApi } from "@/lib/api";
 import {
   Eye,
   RotateCcw,
@@ -127,13 +127,19 @@ export function WhatsAppTemplateManager({ currentStore }: WhatsAppTemplateManage
     }, 0);
   };
 
-  const handleSaveAll = () => {
+  const handleSaveAll = async () => {
+    const forServer: Record<string, string> = {};
     Object.entries(templatesState).forEach(([id, val]) => {
       localStorage.setItem(`orion_wa_template_${id}`, val);
+      forServer[`wa_template_${id}`] = val;
     });
-    toast.success("WhatsApp templates saved successfully", {
-      description: "Custom templates are active for this store.",
-    });
+    try {
+      // Saved on the server too, so every phone and counter of this store sends the same message.
+      await updateSettingsApi(forServer);
+      toast.success("WhatsApp messages saved", { description: "Used for every bill you send on WhatsApp." });
+    } catch (e: any) {
+      toast.error("Saved on this device only", { description: e?.message });
+    }
   };
 
   const handleResetCurrent = () => {
@@ -143,6 +149,7 @@ export function WhatsAppTemplateManager({ currentStore }: WhatsAppTemplateManage
       [currentConfig.id]: defaultVal,
     }));
     localStorage.removeItem(`orion_wa_template_${currentConfig.id}`);
+    updateSettingsApi({ [`wa_template_${currentConfig.id}`]: "" }).catch(() => {});
     toast.info(`Reset "${currentConfig.name}" to default template`);
   };
 
@@ -175,8 +182,11 @@ export function WhatsAppTemplateManager({ currentStore }: WhatsAppTemplateManage
     "{invoice_number}",
     "{purchase_number}",
     "{quotation_number}",
+    "{items}",
     "{amount}",
+    "{paid}",
     "{balance_due}",
+    "{shop_phone}",
     "{date}",
     "{invoice_link}",
     "{payment_link}",

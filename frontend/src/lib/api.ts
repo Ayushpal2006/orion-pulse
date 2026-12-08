@@ -795,35 +795,50 @@ export async function downloadReportExcelApi(
   return res.blob();
 }
 
-export async function uploadProductImage(productId: string, file: File): Promise<string> {
-  try {
-    const formData = new FormData();
-    formData.append("image", file);
+/** Shrinks a phone photo to at most 800px (JPEG) so uploads are small and stay under the 5 MB limit. */
+async function shrinkImageToDataUrl(file: File, maxSide = 800): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const g = canvas.getContext("2d")!;
+  g.fillStyle = "#fff"; // transparent PNGs become white, not black, as JPEG
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close?.();
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
 
+export async function uploadProductImage(productId: string, file: File): Promise<string> {
+  if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
+    throw new Error("Choose a .jpg, .png or .webp photo");
+  }
+  let image: string;
+  try {
+    image = await shrinkImageToDataUrl(file);
+  } catch {
+    throw new Error("Could not read this photo. Try another one.");
+  }
+  try {
     const res = await apiFetch(`${API_BASE_URL}/products/${productId}/image`, {
       method: "POST",
-      body: formData,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image }),
     });
-
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.error || `HTTP error! status: ${res.status}`);
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload?.success || !payload.imageUrl) {
+      const msg =
+        (typeof payload?.error === "string" && payload.error) ||
+        payload?.error?.message ||
+        payload?.message ||
+        `Photo upload failed (${res.status})`;
+      throw new Error(msg);
     }
-
-    const payload = await res.json();
-    if (payload.success && payload.imageUrl) {
-      const finalUrl = buildImageUrl(payload.imageUrl) || payload.imageUrl;
-      console.log(
-        `[Upload Image API] Response secure_url: ${payload.imageUrl} -> Resolved URL: ${finalUrl}`,
-      );
-      return finalUrl;
-    }
-    throw new Error("Invalid response format from server");
+    return buildImageUrl(payload.imageUrl) || payload.imageUrl;
   } catch (error) {
     if (error instanceof TypeError && error.message === "Failed to fetch") {
-      throw new Error(
-        "Server is unavailable. Please check if the backend server is running on port 8080.",
-      );
+      throw new Error("No internet connection. Try again when you are online.");
     }
     throw error;
   }
@@ -2585,6 +2600,13 @@ export async function fetchAndApplyStoreSettings(): Promise<Record<string, strin
     if (typeof window !== "undefined") {
       if (logo) localStorage.setItem("orion_logo", logo);
       else localStorage.removeItem("orion_logo");
+      // WhatsApp messages edited in Settings live on the server; keep a local copy for offline sharing.
+      for (const [k, v] of Object.entries(cfg)) {
+        if (!k.startsWith("wa_template_")) continue;
+        const localKey = `orion_wa_template_${k.slice("wa_template_".length)}`;
+        if (v) localStorage.setItem(localKey, v);
+        else localStorage.removeItem(localKey);
+      }
     }
     s.setUpiId(upiId);
     if (cfg.currency) s.setCurrency(cfg.currency);

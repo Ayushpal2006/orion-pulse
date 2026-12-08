@@ -97,9 +97,13 @@ export function EditProductDialog({
 
       // If a file was selected, upload the image
       if (finalProduct && selectedFile) {
-        const uploadedUrl = await uploadProductImage(finalProduct.id, selectedFile);
-        const productWithImage = { ...finalProduct, image: uploadedUrl };
-        updateProduct(finalProduct.id, productWithImage);
+        try {
+          const uploadedUrl = await uploadProductImage(finalProduct.id, selectedFile);
+          updateProduct(finalProduct.id, { ...finalProduct, image: uploadedUrl });
+        } catch (e: any) {
+          // The product is already saved; only the photo failed.
+          toast.error("Product saved, but the photo was not uploaded", { description: e?.message });
+        }
       }
 
       onOpenChange(false);

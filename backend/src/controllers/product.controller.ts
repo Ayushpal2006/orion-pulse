@@ -1,10 +1,9 @@
 import { Request, Response, NextFunction } from "express";
 import { ProductService } from "../services/product.service";
-import { imageService } from "../services/image.service";
 import { logger } from "../logger/logger";
-import fs from "fs";
 import { getTenantContext, storeStorage } from "../db/context";
 import { AuthenticatedRequest } from "../middleware/auth.middleware";
+import { getCloudinaryCreds, uploadImageToCloudinary } from "../utils/cloudinary-upload";
 import { GoogleSyncDispatcher } from "../services/google-sync-dispatcher.service";
 
 export class ProductController {
@@ -131,92 +130,65 @@ export class ProductController {
     }
   };
 
+  /**
+   * Product photo: multipart "image" file or JSON { image: "data:image/...;base64,..." }.
+   * Goes to Cloudinary over plain fetch (works on Cloudflare Workers, which have no disk);
+   * one public_id per product, so a new photo replaces the old one.
+   */
   uploadImage = async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const id = parseInt(req.params.id as string, 10);
       if (isNaN(id)) {
-        res.status(400).json({
+        res.status(400).json({ success: false, message: "Validation Error", error: "ID must be a number" });
+        return;
+      }
+
+      const bodyImage = typeof req.body?.image === "string" ? req.body.image : "";
+      const dataUrl = req.file?.buffer
+        ? `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`
+        : /^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(bodyImage)
+          ? bodyImage
+          : "";
+      if (!dataUrl) {
+        res.status(400).json({ success: false, message: "Validation Error", error: "Choose a .jpg, .png or .webp photo" });
+        return;
+      }
+      if (dataUrl.length > 7_000_000) {
+        res.status(400).json({ success: false, message: "Validation Error", error: "Photo is too large (max 5 MB)" });
+        return;
+      }
+      if (!getCloudinaryCreds()) {
+        res.status(503).json({
           success: false,
-          message: "Validation Error",
-          error: "ID must be a number",
+          message: "Photo upload is not set up yet",
+          error: "Photo upload is not set up yet. Ask Apka Bill support to connect image storage.",
         });
         return;
       }
 
-      if (!req.file) {
-        res.status(400).json({
-          success: false,
-          message: "Validation Error",
-          error: "No image file provided",
-        });
-        return;
-      }
-
-      // Re-bind storeStorage context from req.user in case async multipart upload (Multer) escaped AsyncLocalStorage scope
-      const user = req.user;
-      const orgId = user?.organization_id || getTenantContext().organizationId;
-      const storeId = user?.store_id || getTenantContext().currentStoreId;
-      const userId = user?.id || getTenantContext().userId;
-      const role = user?.role || getTenantContext().role || "admin";
-
-      await storeStorage.run(
-        { organizationId: orgId, currentStoreId: storeId, userId, role },
-        async () => {
-          const ctx = getTenantContext();
-          console.log("[IMAGE UPLOAD DIAGNOSTIC]", {
-            requestedProductId: id,
-            authenticatedOrganizationId: ctx.organizationId,
-            authenticatedStoreId: ctx.currentStoreId,
-            userId: ctx.userId,
-            headersStoreId: req.headers["x-store-id"],
-            headersOrgId: req.headers["x-organization-id"],
-          });
-
-          const product = await this.service.getById(id);
-          if (!product) {
-            if (req.file!.path && fs.existsSync(req.file!.path)) {
-              fs.unlinkSync(req.file!.path);
-            }
-            res.status(404).json({
-              success: false,
-              message: "Not Found",
-              error: `Product with ID ${id} not found`,
-            });
-            return;
-          }
-
-          // Delete previous image if exists
-          if (product.image_url) {
-            try {
-              await imageService.delete(product.image_url);
-            } catch (e) {
-              logger.error("Failed to delete previous image", e);
-            }
-          }
-
-          // Upload image to Cloudinary with tenant metadata
-          const secureUrl = await imageService.upload(req.file!.path, {
-            organizationId: ctx.organizationId,
-            storeId: ctx.currentStoreId,
-            productId: id,
-          });
-          logger.info(`[Image Upload] Cloudinary secure_url: ${secureUrl}`);
-          const updatedProduct = await this.service.update(id, { image_url: secureUrl });
-          logger.info(`[Image Upload] Database image_url updated to: ${updatedProduct?.image_url}`);
-
-          const responsePayload = {
-            success: true,
-            imageUrl: secureUrl,
-            data: updatedProduct,
-          };
-
-          res.status(200).json(responsePayload);
+      // Multipart parsing can drop the AsyncLocalStorage tenant context, so bind it again from the token.
+      const ctx = getTenantContext();
+      const tenant = {
+        organizationId: req.user?.organization_id || ctx.organizationId,
+        currentStoreId: req.user?.store_id || ctx.currentStoreId,
+        userId: req.user?.id || ctx.userId,
+        role: req.user?.role || ctx.role,
+      };
+      await storeStorage.run(tenant as any, async () => {
+        const product = await this.service.getById(id);
+        if (!product) {
+          res.status(404).json({ success: false, message: "Not Found", error: `Product with ID ${id} not found` });
+          return;
         }
-      );
+        const secureUrl = await uploadImageToCloudinary(
+          dataUrl,
+          `orion_products/org_${tenant.organizationId}/store_${tenant.currentStoreId}`,
+          `product_${id}`,
+        );
+        const updatedProduct = await this.service.update(id, { image_url: secureUrl });
+        res.status(200).json({ success: true, imageUrl: secureUrl, data: updatedProduct });
+      });
     } catch (error) {
-      if (req.file?.path && fs.existsSync(req.file.path)) {
-        fs.unlinkSync(req.file.path);
-      }
       next(error);
     }
   };

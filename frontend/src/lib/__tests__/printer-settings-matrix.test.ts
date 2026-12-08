@@ -75,7 +75,7 @@ describe("Thermal Printing Settings & Matrix Verification", () => {
     assert.equal(resolveModelBarcodeValue(messyModel), "INV 2026-001");
   });
 
-  it("DantsuFormattedRenderer: includes Logo, QR and Barcode when all toggles are ON", () => {
+  it("DantsuFormattedRenderer: includes Logo and a large QR, never a barcode (too wide for 58mm)", () => {
     const output = DantsuFormattedRenderer.render(sampleModel, {
       paperWidth: "58mm",
       showLogo: true,
@@ -84,8 +84,8 @@ describe("Thermal Printing Settings & Matrix Verification", () => {
     });
 
     assert.ok(output.includes("[C]<img>"));
-    assert.ok(output.includes("<qrcode size='20'>upi://pay?pa=ganesh@upi"));
-    assert.ok(output.includes("<barcode type='128'"));
+    assert.ok(output.includes("<qrcode size='30'>upi://pay?pa=ganesh@upi"));
+    assert.ok(!output.includes("<barcode"));
     assert.ok(output.includes("INV-2026-9081"));
   });
 
@@ -99,7 +99,7 @@ describe("Thermal Printing Settings & Matrix Verification", () => {
 
     assert.ok(!output.includes("[C]<img>"));
     assert.ok(output.includes("<qrcode"));
-    assert.ok(output.includes("<barcode"));
+    assert.ok(!output.includes("<barcode"));
   });
 
   it("DantsuFormattedRenderer: completely omits UPI QR when showQr is false", () => {
@@ -113,7 +113,7 @@ describe("Thermal Printing Settings & Matrix Verification", () => {
     assert.ok(output.includes("[C]<img>"));
     assert.ok(!output.includes("<qrcode"));
     assert.ok(!output.includes("Scan to Pay via UPI"));
-    assert.ok(output.includes("<barcode"));
+    assert.ok(!output.includes("<barcode"));
   });
 
   it("DantsuFormattedRenderer: completely omits Invoice Barcode when showBarcode is false", () => {

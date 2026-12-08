@@ -915,13 +915,6 @@ export function PrinterSettingsSection({
                       onCheckedChange={(chk) => updateActiveProfileField("showQr", chk)}
                     />
                   </div>
-                  <div className="flex items-center justify-between rounded-xl bg-muted/40 p-2.5 border border-border">
-                    <span className="text-xs text-muted-foreground">Invoice Barcode</span>
-                    <Switch
-                      checked={activeProfile.showBarcode}
-                      onCheckedChange={(chk) => updateActiveProfileField("showBarcode", chk)}
-                    />
-                  </div>
                 </div>
               </div>
 
@@ -1258,15 +1251,6 @@ export function PrinterSettingsSection({
                       checked={editingProfile.showQr}
                       onCheckedChange={(chk) =>
                         setEditingProfile({ ...editingProfile, showQr: chk })
-                      }
-                    />
-                  </div>
-                  <div className="flex items-center justify-between rounded-xl bg-muted/40 p-2.5 border border-border">
-                    <span className="text-[11px] font-medium">Barcode</span>
-                    <Switch
-                      checked={editingProfile.showBarcode}
-                      onCheckedChange={(chk) =>
-                        setEditingProfile({ ...editingProfile, showBarcode: chk })
                       }
                     />
                   </div>

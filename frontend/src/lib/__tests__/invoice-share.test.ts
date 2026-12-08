@@ -8,6 +8,7 @@ import {
   normalizeInvoiceForShare,
   normalizeWhatsAppPhoneNumber,
   planInvoiceImagePages,
+  renderInvoiceTemplate,
   wrapTextForCanvas,
 } from "../invoice-share-format";
 import { shareInvoiceToWhatsApp } from "../invoice-share";
@@ -413,3 +414,38 @@ describe("Invoice Share Cross-Platform Coordinator", () => {
   });
 });
 
+
+describe("Custom WhatsApp bill message (Settings)", () => {
+  it("fills placeholders from the bill and leaves no unknown link text", () => {
+    const inv = normalizeInvoiceForShare({
+      invoiceNumber: "INV-9",
+      date: "08 Dec 2026",
+      shop: { name: "Gupta Store", phone: "9811122333" },
+      customer: { name: "Ravi", phone: "9811122333" },
+      items: [{ name: "Sugar 1kg", qty: 2, price: 45, lineTotal: 90 }],
+      subtotal: 90,
+      grandTotal: 90,
+      paidAmount: 50,
+    } as any);
+    const out = renderInvoiceTemplate("Hi {customer_name}\n{items}\nTotal ₹{amount}, paid ₹{paid}, due ₹{balance_due}\n{invoice_link}{unknown}", inv);
+    assert.ok(out.startsWith("Hi Ravi"));
+    assert.ok(out.includes("2 x Sugar 1kg"));
+    assert.ok(out.includes("Total ₹90.00, paid ₹50.00, due ₹40.00"));
+    assert.ok(!out.includes("{invoice_link}"));
+    assert.ok(out.includes("{unknown}"), "unknown tags stay visible so the owner can spot a typo");
+  });
+
+  it("uses the saved message when sharing and ignores the old default with dead links", () => {
+    const store: Record<string, string> = {};
+    (globalThis as any).localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => (store[k] = v), removeItem: (k: string) => delete store[k] };
+    const inv = normalizeInvoiceForShare({ invoiceNumber: "INV-10", shop: { name: "Gupta Store" }, items: [{ name: "Tea", qty: 1, price: 10, lineTotal: 10 }], subtotal: 10, grandTotal: 10 } as any);
+    try {
+      store.orion_wa_template_sales_invoice = "Bill {invoice_number} from {shop_name}";
+      assert.equal(formatWhatsAppInvoiceText(inv), "Bill INV-10 from Gupta Store");
+      store.orion_wa_template_sales_invoice = "x {invoice_link}\nPayment Link: {payment_link}";
+      assert.ok(formatWhatsAppInvoiceText(inv).includes("Thank you for shopping with Gupta Store"));
+    } finally {
+      delete (globalThis as any).localStorage;
+    }
+  });
+});

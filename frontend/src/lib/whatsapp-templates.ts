@@ -13,9 +13,12 @@ export const WHATSAPP_TEMPLATES_REGISTRY: WhatsAppTemplateConfig[] = [
     name: "Sales Invoice",
     badge: "Core",
     description: "Sent to customers after checkout",
-    defaultTemplate: `Namaste {customer_name} 🙏\n\nYour invoice {invoice_number} for ₹{amount} is ready.\nDate: {date}\nStore: {shop_name}\n\nView Invoice: {invoice_link}\nPayment Link: {payment_link}\n\nThank you for shopping with us!`,
+    defaultTemplate: `Namaste {customer_name} 🙏\n\nThank you for shopping with {shop_name}!\n\nInvoice: {invoice_number}\nDate: {date}\n\n{items}\n\nTotal: ₹{amount}\nPaid: ₹{paid}\nBalance: ₹{balance_due}\n\nContact: {shop_phone}\nThank you for choosing us!`,
     sampleData: {
       "{customer_name}": "Rahul Sharma",
+      "{items}": "2 x Sugar 1kg = ₹90.00\n1 x Tea 250g = ₹120.00",
+      "{paid}": "2,450.00",
+      "{shop_phone}": "98765 43210",
       "{supplier_name}": "N/A",
       "{shop_name}": "Apka Bill Store",
       "{invoice_number}": "INV-00124",
@@ -182,7 +185,22 @@ export function resolvePlaceholderValues(
   const paymentLink =
     recordData?.paymentLink || recordData?.payment_link || `${origin}/pay/${invoiceNumber}`;
 
+  const money = (v: unknown) =>
+    typeof v === "number" ? v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(v ?? "");
+  const itemsStr =
+    recordData?.["{items}"] ??
+    (Array.isArray(recordData?.items)
+      ? recordData.items
+          .map((it: any) => `${it.qty ?? it.quantity ?? 1} x ${it.name ?? it.product_name ?? "Item"} = ₹${money(Number(it.lineTotal ?? it.total ?? 0))}`)
+          .join("\n")
+      : "");
+  const paidStr = recordData?.["{paid}"] ?? money(recordData?.paidAmount ?? recordData?.paid_amount ?? rawAmount);
+  const shopPhone = recordData?.["{shop_phone}"] ?? storeInfo?.phone ?? storeInfo?.shop_phone ?? "";
+
   return {
+    "{items}": itemsStr,
+    "{paid}": paidStr,
+    "{shop_phone}": shopPhone,
     customer_name: customerName,
     supplier_name: supplierName,
     shop_name: shopName,
@@ -216,8 +234,8 @@ export function renderWhatsAppTemplate(templateText: string, data: Record<string
   for (const [key, value] of Object.entries(data)) {
     const val = value ?? "";
     const cleanKey = key.replace(/^{|}$/g, "");
+    // Only {placeholder} tags: replacing the bare word would also change normal text such as "amount".
     result = result.replaceAll(`{${cleanKey}}`, val);
-    result = result.replaceAll(cleanKey, val);
   }
 
   return result;
