@@ -20,6 +20,9 @@ router.get("/:id", controller.getById);
 // GET product stock movements history
 router.get("/:id/movements", controller.getMovements);
 
+// POST fill missing categories (and photos) from product names
+router.post("/auto-fill", authorize("admin", "manager"), controller.autoFill);
+
 // POST create product
 router.post("/", authorize("admin", "manager"), validate(CreateProductSchema), controller.create);
 
