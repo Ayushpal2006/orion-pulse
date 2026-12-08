@@ -197,13 +197,10 @@ export class ReceiptRenderer {
     encoder.line(this.formatLine("Payment:", data.paymentMethod || "CASH", maxLen));
     encoder.line(divider);
 
-    // QR & Barcode
+    // QR (invoice barcodes were removed: too wide for 58mm paper and not needed)
     // Only print a QR for a real link (UPI or invoice); never a guessed URL on a domain we do not serve.
     if (options?.showQr !== false && data.qrCodeUrl) {
-      encoder.qrCode(data.qrCodeUrl, 6);
-    }
-    if (options?.showBarcode !== false && data.invoiceNumber) {
-      encoder.barcode(data.invoiceNumber, "CODE128");
+      encoder.qrCode(data.qrCodeUrl, 7);
     }
 
     // Footer

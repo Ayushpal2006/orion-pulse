@@ -1,6 +1,5 @@
 import React from "react";
 import { QRCodeSVG } from "qrcode.react";
-import JsBarcode from "jsbarcode";
 import { buildUpiUri, isValidUpiUri } from "@/lib/upi";
 
 export interface ReceiptItem {
@@ -71,7 +70,7 @@ function resolveValidQrPayload(receipt: ReceiptData): { payload: string; qrImage
   return { payload: "", qrImage: undefined };
 }
 
-function renderQr(receipt: ReceiptData, color = "#000000", size = 110, enabled = true) {
+function renderQr(receipt: ReceiptData, color = "#000000", size = 150, enabled = true) {
   if (!enabled) return null;
   const resolved = resolveValidQrPayload(receipt);
   if (!resolved.payload && !resolved.qrImage) return null;
@@ -105,89 +104,9 @@ function renderQr(receipt: ReceiptData, color = "#000000", size = 110, enabled =
   );
 }
 
-/**
- * Pure SSR-safe CODE128 vector SVG barcode rendered via JsBarcode encoder.
- */
-export function ReceiptBarcode({
-  value,
-  enabled = true,
-  compact = false,
-}: {
-  value?: string;
-  enabled?: boolean;
-  compact?: boolean;
-}) {
-  if (!enabled) return null;
-  const clean = String(value || "")
-    .replace(/[^\x20-\x7E]/g, "")
-    .trim()
-    .slice(0, 32);
-  if (!clean) return null;
-
-  let bitString = "";
-  try {
-    const out: any = {};
-    JsBarcode(out, clean, { format: "CODE128" });
-    bitString = String(out.encodings?.[0]?.data || "");
-  } catch {
-    return null;
-  }
-  if (!bitString) return null;
-
-  const rects: { x: number; w: number }[] = [];
-  let i = 0;
-  while (i < bitString.length) {
-    if (bitString[i] === "1") {
-      const start = i;
-      while (i < bitString.length && bitString[i] === "1") i++;
-      rects.push({ x: start + 8, w: i - start });
-    } else {
-      i++;
-    }
-  }
-  const totalWidth = bitString.length + 16;
-  const height = compact ? 28 : 36;
-
-  return (
-    <div
-      data-receipt-barcode={clean}
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        margin: "6px 0 4px",
-      }}
-    >
-      <svg
-        viewBox={`0 0 ${totalWidth} ${height}`}
-        style={{
-          width: "100%",
-          maxWidth: compact ? "168px" : "210px",
-          height: `${height}px`,
-          background: "#ffffff",
-          display: "block",
-        }}
-        role="img"
-        aria-label={`Invoice Barcode ${clean}`}
-      >
-        <rect x="0" y="0" width={totalWidth} height={height} fill="#ffffff" />
-        {rects.map((r, idx) => (
-          <rect key={idx} x={r.x} y={2} width={r.w} height={height - 4} fill="#000000" />
-        ))}
-      </svg>
-      <span
-        style={{
-          fontSize: "7.5px",
-          fontFamily: "monospace",
-          letterSpacing: "0.08em",
-          color: "#111111",
-          marginTop: "2px",
-        }}
-      >
-        {clean}
-      </span>
-    </div>
-  );
+/** Invoice barcodes are switched off for now (only the UPI QR is printed); kept so callers need no change. */
+export function ReceiptBarcode(_props: { value?: string; enabled?: boolean; compact?: boolean }) {
+  return null;
 }
 
 // =========================================================
@@ -280,7 +199,7 @@ export function ClassicTemplate({
       </div>
       <div style={{ borderTop: "1px dashed #000000", margin: "4px 0" }}></div>
 
-      {qrPosition === "Top" && renderQr(receipt, "#000000", 110, showQr)}
+      {qrPosition === "Top" && renderQr(receipt, "#000000", 150, showQr)}
 
       <table
         style={{ width: "100%", fontSize: "8.5px", borderCollapse: "collapse", margin: "2px 0" }}
@@ -342,7 +261,7 @@ export function ClassicTemplate({
         <div style={{ fontSize: "8.5px", fontWeight: "bold" }}>
           Paid via {receipt.paymentMethod}
         </div>
-        {qrPosition === "Bottom" && renderQr(receipt, "#000000", 110, showQr)}
+        {qrPosition === "Bottom" && renderQr(receipt, "#000000", 150, showQr)}
       </div>
 
       <ReceiptBarcode value={receipt.barcodeData || receipt.invoiceNumber} enabled={showBarcode} />
@@ -457,7 +376,7 @@ export function ModernTemplate({
         </div>
       </div>
 
-      {qrPosition === "Top" && renderQr(receipt, primary, 110, showQr)}
+      {qrPosition === "Top" && renderQr(receipt, primary, 150, showQr)}
 
       {/* Item Table with Blue Header */}
       <table
@@ -547,7 +466,7 @@ export function ModernTemplate({
         <div style={{ fontSize: "8.5px", fontWeight: "bold", color: primary }}>
           Paid via {receipt.paymentMethod}
         </div>
-        {qrPosition === "Bottom" && renderQr(receipt, primary, 110, showQr)}
+        {qrPosition === "Bottom" && renderQr(receipt, primary, 150, showQr)}
       </div>
 
       <ReceiptBarcode value={receipt.barcodeData || receipt.invoiceNumber} enabled={showBarcode} />
@@ -608,7 +527,7 @@ export function MinimalTemplate({
       </div>
       <div style={{ borderTop: "1px solid #ccc", margin: "4px 0" }}></div>
 
-      {qrPosition === "Top" && renderQr(receipt, "#000000", 90, showQr)}
+      {qrPosition === "Top" && renderQr(receipt, "#000000", 130, showQr)}
 
       <table
         style={{ width: "100%", fontSize: "8.5px", borderCollapse: "collapse", margin: "2px 0" }}
@@ -634,7 +553,7 @@ export function MinimalTemplate({
 
       <div style={{ textAlign: "center", margin: "4px 0" }}>
         <div style={{ fontSize: "8px" }}>Paid via {receipt.paymentMethod}</div>
-        {qrPosition === "Bottom" && renderQr(receipt, "#000000", 90, showQr)}
+        {qrPosition === "Bottom" && renderQr(receipt, "#000000", 130, showQr)}
       </div>
 
       <ReceiptBarcode value={receipt.barcodeData || receipt.invoiceNumber} enabled={showBarcode} />
@@ -727,7 +646,7 @@ export function RetailTemplate({
       </div>
       <div style={{ borderTop: "1px dashed #000000", margin: "4px 0" }}></div>
 
-      {qrPosition === "Top" && renderQr(receipt, "#000000", 110, showQr)}
+      {qrPosition === "Top" && renderQr(receipt, "#000000", 150, showQr)}
 
       <div style={{ width: "100%", margin: "2px 0" }}>
         <div
@@ -816,7 +735,7 @@ export function RetailTemplate({
         <div style={{ fontSize: "8px", fontWeight: "bold" }}>
           Paid via {receipt.paymentMethod}
         </div>
-        {qrPosition === "Bottom" && renderQr(receipt, "#000000", 110, showQr)}
+        {qrPosition === "Bottom" && renderQr(receipt, "#000000", 150, showQr)}
       </div>
 
       <ReceiptBarcode value={receipt.barcodeData || receipt.invoiceNumber} enabled={showBarcode} />
@@ -1085,7 +1004,7 @@ export function WholesaleTemplate({
         }}
       >
         <div>
-          {showQr && renderQr(receipt, primary, 85, showQr)}
+          {showQr && renderQr(receipt, primary, 120, showQr)}
           <div style={{ fontSize: "8px", fontWeight: "bold", color: primary }}>
             Paid via {receipt.paymentMethod}
           </div>

@@ -52,7 +52,6 @@ import { createCanonicalReceiptModel } from "@/lib/receipt-model";
 import { getPrintAdapter, printPdfFallback } from "@/lib/print-adapter";
 import { printerService } from "@/lib/printer.service";
 import { printerProfileService } from "@/lib/printer-profile.service";
-import { ReceiptBarcode } from "@/components/receipt-templates";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -1619,7 +1618,6 @@ export function SlipDialog({
   const activeProfile = printerProfileService.getActiveProfile();
   const showLogo = activeProfile?.showLogo ?? true;
   const showQr = activeProfile?.showQr ?? true;
-  const showBarcode = activeProfile?.showBarcode ?? true;
 
   const handlePrint = async () => {
     if (!receipt) return;
@@ -1975,15 +1973,9 @@ export function SlipDialog({
             {showQr && receipt.paymentMethod === "UPI" && receipt.status !== "VOID" && receipt.upiPayload && (
               <div className="mt-3 flex flex-col items-center gap-1">
                 <div className="rounded border border-neutral-200 bg-white p-2">
-                  <QRCodeSVG value={receipt.upiPayload} size={80} />
+                  <QRCodeSVG value={receipt.upiPayload} size={130} />
                 </div>
                 <div className="text-[9px] text-neutral-500">Scan to pay via UPI</div>
-              </div>
-            )}
-
-            {showBarcode && (
-              <div className="mt-2 flex flex-col items-center">
-                <ReceiptBarcode value={receipt.invoiceNumber} enabled={true} />
               </div>
             )}
 

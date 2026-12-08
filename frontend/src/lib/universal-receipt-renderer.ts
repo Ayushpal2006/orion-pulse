@@ -469,7 +469,7 @@ export class EscPosRenderer {
     encoder.align("center").line(`Paid via ${payMethod}`);
 
     // 8. Centered UPI QR Code (strictly requires valid UPI URI — never fall back to non-UPI URL)
-    const qrSize = maxLen === 48 ? 4 : 3;
+    const qrSize = maxLen === 48 ? 8 : 6; // module size in dots: large enough to scan from a phone
     const validQrUri = resolveModelQrUri(model);
     if (options?.showQr !== false && validQrUri) {
       encoder.line();
@@ -478,16 +478,6 @@ export class EscPosRenderer {
       encoder.line("Scan to Pay via UPI");
       encoder.line();
       encoder.align("left");
-    }
-
-    // 9. Invoice Barcode (explicit profile/options toggle controls visibility)
-    const barcodeValue = resolveModelBarcodeValue(model);
-    if (options?.showBarcode !== false && barcodeValue) {
-      const barWidth = isSmallPaper && barcodeValue.length > 14 ? 1 : 2;
-      encoder.barcode(barcodeValue, "CODE128", {
-        width: barWidth,
-        height: isSmallPaper ? 48 : 56,
-      });
     }
 
     // 10. Footer (CENTERED)
@@ -637,17 +627,9 @@ export class DantsuFormattedRenderer {
     // 8. UPI QR Code (strictly requires valid UPI URI — never prints non-UPI fallback QR)
     const validQrUri = resolveModelQrUri(model);
     if (options?.showQr !== false && validQrUri) {
-      const qrSize = maxLen === 48 ? 25 : 20;
+      const qrSize = maxLen === 48 ? 40 : 30; // mm
       sb.push(`\n[C]<qrcode size='${qrSize}'>${validQrUri}</qrcode>`);
       sb.push(`[C]Scan to Pay via UPI\n`);
-    }
-
-    // 9. Invoice Barcode (explicit profile/options toggle; fits 58mm paper cleanly)
-    const barcodeValue = resolveModelBarcodeValue(model);
-    if (options?.showBarcode !== false && barcodeValue) {
-      const barWidth = isSmallPaper && barcodeValue.length > 14 ? 1 : 2;
-      const barHeight = isSmallPaper ? 45 : 55;
-      sb.push(`[C]<barcode type='128' width='${barWidth}' height='${barHeight}'>${barcodeValue}</barcode>`);
     }
 
     // 10. Footer (CENTERED)
